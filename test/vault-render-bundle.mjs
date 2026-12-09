@@ -95,8 +95,156 @@ async function requestUrl(req) {
     json: text ? JSON.parse(text) : null
   };
 }
+var MarkdownRenderer = {
+  render: (_app, md, el2, _path, _comp) => {
+    el2.empty();
+    const esc = (x) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const inline = (x) => esc(x).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[\[([^\]]+)\]\]/g, '<a class="internal-link">$1</a>');
+    let list = null;
+    for (const raw of md.split(/\r?\n/)) {
+      const line = raw.replace(/\s+$/, "");
+      const task = /^\s*[-*+]\s+\[([ xX])\]\s*(.*)$/.exec(line);
+      if (task) {
+        if (!list) {
+          list = document.createElement("ul");
+          el2.appendChild(list);
+        }
+        const li = document.createElement("li");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        if (task[1].toLowerCase() === "x") cb.checked = true;
+        cb.disabled = true;
+        li.innerHTML = inline(task[2]);
+        li.insertBefore(cb, li.firstChild);
+        list.appendChild(li);
+        continue;
+      }
+      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) {
+        if (!list) {
+          list = document.createElement("ul");
+          el2.appendChild(list);
+        }
+        const li = document.createElement("li");
+        li.innerHTML = inline(bullet[1]);
+        list.appendChild(li);
+        continue;
+      }
+      list = null;
+      if (!line.trim()) continue;
+      const quote = /^\s*>\s?(.*)$/.exec(line);
+      if (quote) {
+        const bq = document.createElement("blockquote");
+        bq.innerHTML = inline(quote[1]);
+        el2.appendChild(bq);
+        continue;
+      }
+      const h = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (h) {
+        const hd = document.createElement(`h${h[1].length}`);
+        hd.innerHTML = inline(h[2]);
+        el2.appendChild(hd);
+        continue;
+      }
+      const p = document.createElement("p");
+      p.innerHTML = inline(line);
+      el2.appendChild(p);
+    }
+    return Promise.resolve();
+  }
+};
+var Component = class {
+  onload() {
+  }
+  onunload() {
+  }
+  load() {
+    this.onload();
+    return this;
+  }
+  unload() {
+    this.onunload();
+  }
+  registerEvent() {
+  }
+  registerInterval() {
+  }
+  addChild() {
+  }
+};
 
 // src/data.ts
+function toggleMdCheckbox(text, idx) {
+  const lines = String(text || "").split("\n");
+  let seen = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*[-*+]\s+\[)([ xX])(\]\s.*)$/.exec(lines[i]);
+    if (!m) continue;
+    seen += 1;
+    if (seen !== idx) continue;
+    lines[i] = `${m[1]}${m[2].trim() === "" ? "x" : " "}${m[3]}`;
+    return lines.join("\n");
+  }
+  return text;
+}
+function taskScopeOf(f) {
+  const v = f["scope"];
+  return v === "\u4E2A\u4EBA" ? "\u4E2A\u4EBA" : v === "\u5DE5\u4F5C" ? "\u5DE5\u4F5C" : "\u672A\u6807\u6CE8";
+}
+function splitNoteEntries(note) {
+  const out = [];
+  let cur = null;
+  for (const raw of note.split(/\r?\n/)) {
+    const m = /^\s*(\d{4}-\d{2}-\d{2})\s*[：:]\s?(.*)$/.exec(raw);
+    if (m) {
+      cur = { date: m[1], text: m[2] };
+      out.push(cur);
+    } else if (cur) cur.text += (cur.text ? "\n" : "") + raw;
+    else if (raw.trim()) {
+      cur = { text: raw };
+      out.push(cur);
+    }
+  }
+  return out;
+}
+function sortNoteLines(note) {
+  const blocks = [];
+  for (const ln of note.split(/\r?\n/)) {
+    const m = /^\s*(\d{4}-\d{2}-\d{2})\s*[：:]/.exec(ln);
+    if (m) blocks.push({ key: m[1], lines: [ln] });
+    else if (blocks.length && blocks[blocks.length - 1].key) blocks[blocks.length - 1].lines.push(ln);
+    else if (blocks.length) blocks[blocks.length - 1].lines.push(ln);
+    else blocks.push({ key: "", lines: [ln] });
+  }
+  const general = blocks.filter((b) => !b.key);
+  const dated = blocks.map((b, i) => ({ b, i })).filter((x) => x.b.key).sort((x, y) => x.b.key.localeCompare(y.b.key) || x.i - y.i).map((x) => x.b);
+  return [...general, ...dated].map((b) => b.lines.join("\n")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function noteEntryText(note, date) {
+  return splitNoteEntries(note).find((e) => e.date === date)?.text ?? "";
+}
+function noteGeneralText(note) {
+  return splitNoteEntries(note).filter((e) => !e.date).map((e) => e.text).join("\n");
+}
+function setNoteGeneral(note, text) {
+  const entries = splitNoteEntries(note).filter((e) => !!e.date);
+  const body = text.replace(/\s+$/, "");
+  const out = body.trim() ? [{ text: body }, ...entries] : entries;
+  return out.map((e) => e.date ? `${e.date}\uFF1A${e.text}` : e.text).join("\n");
+}
+function upsertNoteEntry(note, date, text) {
+  const entries = splitNoteEntries(note);
+  const i = entries.findIndex((e) => e.date === date);
+  const body = text.replace(/\s+$/, "");
+  if (i >= 0) {
+    if (body.trim()) entries[i] = { date, text: body };
+    else entries.splice(i, 1);
+  } else if (body.trim()) {
+    entries.push({ date, text: body });
+  }
+  entries.sort((a, b) => a.date && b.date ? a.date.localeCompare(b.date) : a.date ? 1 : -1);
+  return entries.map((e) => e.date ? `${e.date}\uFF1A${e.text}` : e.text).join("\n");
+}
 var errMsg = (e) => e instanceof Error ? e.message : typeof e === "string" ? e : "\u672A\u77E5\u9519\u8BEF";
 var asText = (v) => typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "";
 var FIELD_RE = /\[([a-zA-Z\u4e00-\u9fa5]+)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g;
@@ -136,7 +284,17 @@ function parseDate(s) {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 var D = (s) => s ? parseDate(s) : /* @__PURE__ */ new Date(NaN);
+function taskState(t2, today = todayISO()) {
+  if (t2.done) return "done";
+  if (!t2.start && !t2.due) return "unscheduled";
+  if (t2.due && t2.due < today) return "late";
+  if (t2.start && t2.start > today) return "todo";
+  return "running";
+}
+var isPersonal = (t2) => t2.scope === "\u4E2A\u4EBA";
 var todayISO = () => iso(/* @__PURE__ */ new Date());
+var floorToHalfHour = (min) => Math.floor(min / 30) * 30;
+var nowHalfHour = () => floorToHalfHour((/* @__PURE__ */ new Date()).getHours() * 60 + (/* @__PURE__ */ new Date()).getMinutes());
 function addDays(s, n) {
   const d = parseDate(s);
   d.setDate(d.getDate() + n);
@@ -179,7 +337,7 @@ function parseTaskLine(raw, ctx) {
   }
   const title = stripFields(body).replace(/\s{2,}/g, " ").trim();
   if (!title) return null;
-  const pri = parseInt(f["pri"] || "1", 10) || 0;
+  const pri = parseInt(f["pri"] || "1", 10) || 1;
   return {
     id: `${ctx.file}#${ctx.line}`,
     file: ctx.file,
@@ -189,15 +347,17 @@ function parseTaskLine(raw, ctx) {
     done,
     start,
     due,
+    plan: f["plan"] || void 0,
     st: f["st"] || void 0,
     en: f["en"] || void 0,
     wl: parseInt(f["wl"] || "0", 10) || 0,
     est: f["est"] !== void 0 ? Number(f["est"]) : void 0,
     pw: f["pw"] || "m",
-    pri: Math.max(0, Math.min(3, pri)),
+    pri: Math.max(1, Math.min(3, pri)),
+    // 0（低）不再支持：一律归到「普通」
     owners: links(f["owner"] || f["who"] || ""),
     tags: (f["tags"] || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean),
-    scope: f["scope"] === "\u4E2A\u4EBA" ? "\u4E2A\u4EBA" : "\u5DE5\u4F5C",
+    scope: taskScopeOf(f),
     project: ctx.project,
     milestone: ctx.milestone,
     steps: ctx.steps || [],
@@ -212,23 +372,26 @@ function newTaskLine(t2) {
   let s = `- [ ] ${t2.title}`;
   if (t2.start) s += ` \u{1F6EB} ${t2.start}`;
   if (t2.due) s += ` \u{1F4C5} ${t2.due}`;
+  if (t2.plan) s += ` [plan:: ${t2.plan}]`;
   if (t2.est) s += ` [est:: ${t2.est}]`;
   if (t2.wl) s += ` [wl:: ${t2.wl}]`;
   if (t2.pw && t2.pw !== "m") s += ` [pw:: ${t2.pw}]`;
   if (t2.pri && t2.pri !== 1) s += ` [pri:: ${t2.pri}]`;
   if (t2.owners && t2.owners.length) s += ` [owner:: ${t2.owners.map((o) => `[[${o}]]`).join(", ")}]`;
   if (t2.tags && t2.tags.length) s += ` [tags:: ${t2.tags.join(", ")}]`;
-  if (t2.scope === "\u4E2A\u4EBA") s += ` [scope:: \u4E2A\u4EBA]`;
+  if (t2.scope) s += ` [scope:: ${t2.scope}]`;
   if (t2.st) s += ` [st:: ${t2.st}]`;
   if (t2.en) s += ` [en:: ${t2.en}]`;
   if (t2.created) s += ` [created:: ${t2.created}]`;
   if (t2.doneAt) s += ` [done:: ${t2.doneAt}]`;
-  if (t2.extra) s += ` [extra:: true]`;
   if (t2.files && t2.files.length) s += ` [out:: ${t2.files.map((o) => `[[${o}]]`).join(", ")}]`;
   return s;
 }
-function toggleTaskLine(raw) {
-  return raw.replace(/^(\s*[-*+]\s+\[)(.)(\])/, (_m, a, c, b) => `${a}${c.toLowerCase() === "x" ? " " : "x"}${b}`);
+function toggleTaskLine(raw, force) {
+  return raw.replace(/^(\s*[-*+]\s+\[)(.)(\])/, (_m, a, c, b) => {
+    const on = force === void 0 ? c.toLowerCase() !== "x" : force;
+    return `${a}${on ? "x" : " "}${b}`;
+  });
 }
 function setTaskDue(raw, due) {
   if (/📅\s*\d{4}-\d{2}-\d{2}/.test(raw)) return raw.replace(/📅\s*\d{4}-\d{2}-\d{2}/, `\u{1F4C5} ${due}`);
@@ -250,6 +413,9 @@ function parseStaff(name, file, fm) {
     note: asText(fm["note"]),
     color: asText(fm["color"])
   };
+}
+function msgKeyOf(date, title, kind) {
+  return `${date}|${title.trim()}|${kind || "note"}`;
 }
 function parseMsgLine(line, feedId, bodyLines) {
   const m = /^\s*[-*+]\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.+)$/.exec(line);
@@ -318,15 +484,17 @@ function parseLogMonth(content, file) {
       raw: line,
       title,
       done: false,
+      note: body.length ? body.map((b) => b.replace(/^\s{2,}>\s?/, "")).join("\n").trim() : void 0,
       due: day,
       st: m[1],
       en: m[2],
+      taskFile: f["todo"] ? f["todo"].replace(/^\[\[|\]\]$/g, "").trim() || void 0 : void 0,
       wl: 0,
       pw: "m",
       pri: 1,
       owners: links(f["who"] || ""),
       tags: (f["tags"] || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean),
-      scope: f["scope"] === "\u4E2A\u4EBA" ? "\u4E2A\u4EBA" : "\u5DE5\u4F5C",
+      scope: taskScopeOf(f),
       project: f["proj"] || "",
       milestone: f["ms"] || void 0,
       steps: [],
@@ -343,7 +511,7 @@ function newLogLine(t2) {
   if (t2.st) s += `${t2.st}${t2.en ? "\u2013" + t2.en : ""} `;
   s += t2.title;
   if (t2.project) s += ` [proj:: ${t2.project}]`;
-  if (t2.extra) s += ` [extra:: true]`;
+  if (t2.todo) s += ` [todo:: ${t2.todo}]`;
   if (t2.body) s += `
   > ${t2.body.replace(/\n/g, "\n  > ")}`;
   return s;
@@ -360,8 +528,10 @@ function parseIdeaLine(line, file, idx, body) {
     line: idx,
     title,
     body,
-    type: f["type"] || "\u60F3\u6CD5",
-    stage: f["stage"] || "\u6C89\u6DC0",
+    // 不兜默认值：没写 type/stage 就是没有。以前兜成「想法」「沉淀」，
+    // 导致每条随手记都凭空显示一个「想法」标签，删掉保存后又回来（解析时又生成了）。
+    type: f["type"] || "",
+    stage: f["stage"] || "",
     star: parseInt(f["star"] || "1", 10) || 1,
     at: f["at"] || todayISO(),
     src: f["src"] || "",
@@ -373,7 +543,7 @@ function cleanFeedUrl(raw) {
 }
 function ideaFilterTags(it) {
   const out = (it.tags || []).slice();
-  if (it.type && !out.includes(it.type)) out.unshift(it.type);
+  if (it.type && it.type !== "\u60F3\u6CD5" && !out.includes(it.type)) out.unshift(it.type);
   return out;
 }
 function ideaTags(it) {
@@ -414,10 +584,44 @@ function availableDays(period, days = 5, capacity = 100) {
   const weeks = period === "w" ? 1 : period === "m" ? 4.33 : 13;
   return days * weeks * (capacity / 100);
 }
-function saturation(tasks, person, period, opts = {}, ref = /* @__PURE__ */ new Date()) {
-  const avail = availableDays(period, opts.days ?? 5, opts.capacity ?? 100);
-  const sum = tasks.filter((t2) => t2.kind === "task" && !t2.done && t2.owners.includes(person) && inPeriod(t2.due || "", period, ref)).reduce((n, t2) => n + (t2.est !== void 0 ? t2.est : t2.wl ? t2.wl / 100 * avail : 0), 0);
-  return { sum: Math.round(sum * 10) / 10, avail: Math.round(avail * 10) / 10, pct: avail ? Math.round(sum / avail * 100) : 0 };
+function nextMonthBounds(ref = /* @__PURE__ */ new Date()) {
+  const start = new Date(ref.getFullYear(), ref.getMonth() + 1, 1);
+  const end = new Date(ref.getFullYear(), ref.getMonth() + 2, 0);
+  return { start: iso(start), end: iso(end), label: `${start.getFullYear()} \u5E74 ${start.getMonth() + 1} \u6708` };
+}
+function inStaffWindow(due, dim, ref = /* @__PURE__ */ new Date()) {
+  if (dim === "all") return true;
+  if (!due) return false;
+  if (dim === "m") return inPeriod(due, "m", ref);
+  const b = nextMonthBounds(ref);
+  return due >= b.start && due <= b.end;
+}
+function staffWindowDays(dim, days = 5, capacity = 100) {
+  return availableDays(dim === "all" ? "q" : "m", days, capacity);
+}
+function workloadBreakdown(tasks, person, period, opts = {}, ref = /* @__PURE__ */ new Date()) {
+  const mine = tasks.filter((t2) => t2.kind === "task" && !t2.done && t2.owners.includes(person));
+  const inWin = mine.filter((t2) => period === "w" || period === "q" ? t2.due && inPeriod(t2.due, period, ref) : inStaffWindow(t2.due, period, ref));
+  const noDue = mine.filter((t2) => !t2.due);
+  const noEst = inWin.filter((t2) => t2.est === void 0 && !t2.wl);
+  const est = inWin.filter((t2) => t2.est !== void 0 || t2.wl);
+  const avail = staffWindowDays(period === "w" || period === "q" ? "m" : period, opts.days ?? 5, opts.capacity ?? 100);
+  const sum = inWin.reduce((n, t2) => n + (t2.est !== void 0 ? t2.est : t2.wl ? t2.wl / 100 * avail : 0), 0);
+  const round1 = (x) => Math.round(x * 10) / 10;
+  return {
+    mine,
+    inWin,
+    noDue,
+    noEst,
+    est,
+    /** 有截止日、但不在这个窗口里（例如排到下个月） */
+    otherPeriod: mine.filter((t2) => t2.due && !inWin.includes(t2)).length,
+    /** 这个周期到底有没有"能算"的数据：没有就别显示 0%，那个 0 是假的 */
+    hasEst: est.length > 0,
+    sum: round1(sum),
+    avail: round1(avail),
+    pct: avail ? Math.round(sum / avail * 100) : 0
+  };
 }
 function monthBounds(ref = /* @__PURE__ */ new Date()) {
   const start = new Date(ref.getFullYear(), ref.getMonth(), 1);
@@ -426,6 +630,13 @@ function monthBounds(ref = /* @__PURE__ */ new Date()) {
 }
 
 // src/store.ts
+var SORT_KEYS = {
+  project: ["name", "progress", "created", "due"],
+  milestone: ["name", "created", "due", "progress"],
+  task: ["name", "pri", "due", "created"]
+};
+var DEFAULT_SORT = { by: "name", dir: 1 };
+var SORT_DEFAULT_DIR = { name: 1, created: 1, due: 1, progress: 1, pri: -1 };
 var DEFAULT_SETTINGS = {
   root: "",
   tasksFolder: "TLT/tasks",
@@ -442,31 +653,54 @@ var DEFAULT_SETTINGS = {
   publisherSalt: "",
   sideCollapsed: false,
   railCollapsed: false,
+  taskGroupsOpen: [],
   sortBy: "name",
-  sortDir: 1
+  sortDir: 1,
+  weekStart: 1,
+  sortProjects: { ...DEFAULT_SORT },
+  sortMilestones: { ...DEFAULT_SORT },
+  sortTasks: { ...DEFAULT_SORT }
 };
 var PEOPLE_COLORS = ["#F0C24B", "#6C8CFF", "#27C1A3", "#B57BFF", "#F2994A", "#FF7A9C", "#5FD6B4", "#7C8BA1"];
+function textDesc(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (!m) return "";
+  const line = /^desc:\s*(.*)$/m.exec(m[1]) || /^description:\s*(.*)$/m.exec(m[1]);
+  if (!line) return "";
+  return line[1].trim().replace(/^["']|["']$/g, "");
+}
 var Store = class _Store {
   constructor(app, settings) {
+    this.dataChangeTimer = null;
     this.tasks = [];
     this.logs = [];
     this.staff = [];
     this.feeds = [];
     this.ideas = [];
     this.loaded = false;
+    /** 正在读盘：这期间视图不要重画（数据是空的，重画会闪成空列表） */
+    this.loading = false;
     /**
      * 读盘。**必须排队串行**：两个 load 交错跑（一个已经清空、另一个还在 await 读文件）
      * 会把同一份文件塞两遍 —— 界面上就是"每个源出现两次"。
      */
     this.queue = Promise.resolve();
-    /** 里程碑完成状态快照（key: 项目::里程碑）——只在"这一轮刚变成完成"时记事件 */
-    this.msDone = {};
     this.projectDescs = {};
+    /** 每个项目文件里的 ## 小节名（含还没有任务的空小节）：新建里程碑后要立刻看得见 */
+    this.projectSections = /* @__PURE__ */ new Map();
+    /** 里程碑的显式状态（写在 ## 小节里的 `[ms:: 🌕] [ms-done:: 日期]` 那行），键＝`项目::里程碑` */
+    this.msMeta = /* @__PURE__ */ new Map();
     this.projectPins = {};
     /* ---------- 标签库（TLT/tags.md，一行一个） ---------- */
     this.tags = [];
     this.app = app;
     this.settings = settings;
+  }
+  async saveSettingsSafe() {
+    try {
+      await this.onSettingsChange?.();
+    } catch {
+    }
   }
   /* ---------------- 读 ---------------- */
   inFolder(path, folder) {
@@ -545,133 +779,158 @@ owner: me
     return run;
   }
   async doLoad() {
-    this.tasks = [];
-    this.logs = [];
-    this.staff = [];
-    this.feeds = [];
-    this.ideas = [];
-    this.tags = [];
-    this.projectDescs = {};
-    this.projectPins = {};
-    for (const file of this.filesIn(this.settings.tasksFolder)) {
-      const text = await this.app.vault.cachedRead(file);
-      const project = file.basename;
-      const pfm = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
-      this.projectDescs[project] = asText(pfm["desc"]) || asText(pfm["description"]);
-      this.projectPins[project] = pfm["pin"] === true || pfm["pin"] === "true";
-      let milestone;
-      const lines = text.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const h = /^##\s+(.+?)\s*$/.exec(line);
-        if (h) {
-          milestone = h[1].trim();
-          continue;
+    this.loading = true;
+    try {
+      this.tasks = [];
+      this.logs = [];
+      this.staff = [];
+      this.feeds = [];
+      this.ideas = [];
+      this.tags = [];
+      this.projectDescs = {};
+      this.projectSections = /* @__PURE__ */ new Map();
+      this.msMeta = /* @__PURE__ */ new Map();
+      this.projectPins = {};
+      for (const file of this.filesIn(this.settings.tasksFolder)) {
+        const text = await this.app.vault.cachedRead(file);
+        const project = file.basename;
+        const pfm = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
+        this.projectDescs[project] = textDesc(text) || asText(pfm["desc"]) || asText(pfm["description"]);
+        this.projectPins[project] = pfm["pin"] === true || pfm["pin"] === "true";
+        let milestone;
+        const sections = [];
+        const lines = text.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const h = /^##\s+(.+?)\s*$/.exec(line);
+          if (h) {
+            milestone = h[1].trim();
+            sections.push(milestone);
+            continue;
+          }
+          if (/^#\s/.test(line)) {
+            milestone = void 0;
+            continue;
+          }
+          if (milestone && /\[ms::|\[ms-done::/.test(line)) {
+            const k = `${project}::${milestone}`;
+            const prev = this.msMeta.get(k) || {};
+            const st = /\[ms::\s*([^\]]*)\]/.exec(line);
+            if (st) prev.done = /🌕|done|完成/i.test(st[1]);
+            const da = /\[ms-done::\s*([^\]]*)\]/.exec(line);
+            if (da && da[1].trim()) prev.doneAt = da[1].trim();
+            this.msMeta.set(k, prev);
+            continue;
+          }
+          const t2 = parseTaskLine(line, { file: file.path, line: i, project, milestone });
+          if (!t2) continue;
+          const steps = [];
+          const noteLines = [];
+          let j = i + 1;
+          while (j < lines.length && /^\s{2,}/.test(lines[j])) {
+            const ln = lines[j];
+            const s = /^\s{2,}[-*+]\s+\[(.)\]\s+(.*)$/.exec(ln);
+            if (s) steps.push({ done: s[1].toLowerCase() === "x", text: s[2].replace(/\[[a-zA-Z\u4e00-\u9fa5]+::[^\]]*\]/g, "").trim() });
+            else {
+              const q = /^\s{2,}>\s?(.*)$/.exec(ln);
+              if (q) noteLines.push(q[1]);
+            }
+            j++;
+          }
+          if (steps.length) t2.steps = steps;
+          if (noteLines.length) t2.note = noteLines.join("\n");
+          this.tasks.push(t2);
+          i = j - 1;
         }
-        if (/^#\s/.test(line)) {
-          milestone = void 0;
-          continue;
-        }
-        const t2 = parseTaskLine(line, { file: file.path, line: i, project, milestone });
-        if (!t2) continue;
-        const steps = [];
-        let j = i + 1;
-        while (j < lines.length && /^\s{2,}[-*+]\s+\[.\]/.test(lines[j])) {
-          const s = /^\s{2,}[-*+]\s+\[(.)\]\s+(.*)$/.exec(lines[j]);
-          if (s) steps.push({ done: s[1].toLowerCase() === "x", text: s[2].replace(/\[[a-zA-Z\u4e00-\u9fa5]+::[^\]]*\]/g, "").trim() });
-          j++;
-        }
-        if (steps.length) t2.steps = steps;
-        this.tasks.push(t2);
-        i = j - 1;
+        if (sections.length) this.projectSections.set(project, sections);
       }
-    }
-    const staff = this.filesIn(this.settings.teamFolder);
-    staff.forEach((file, idx) => {
-      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
-      const s = parseStaff(file.basename, file.path, fm);
-      if (!s.color) s.color = PEOPLE_COLORS[idx % PEOPLE_COLORS.length];
-      this.staff.push(s);
-    });
-    for (const file of this.filesIn(this.settings.feedsFolder)) {
-      const text = await this.app.vault.cachedRead(file);
-      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
-      const lines = text.split(/\r?\n/);
-      const items = [];
-      for (let i = 0; i < lines.length; i++) {
-        if (/^#/.test(lines[i])) continue;
-        if (!/^\s*[-*+]\s+/.test(lines[i])) continue;
-        const body = [];
-        let j = i + 1;
-        while (j < lines.length && /^\s{2,}>/.test(lines[j])) {
-          body.push(lines[j]);
-          j++;
-        }
-        const m = parseMsgLine(lines[i], file.basename, body);
-        if (m) items.push(m);
-        i = j - 1;
-      }
-      const title = asText(fm["title"]) || file.basename;
-      const alias = asText(fm["alias"]);
-      this.feeds.push({
-        id: file.basename,
-        file: file.path,
-        name: alias || title,
-        alias: alias || void 0,
-        remoteTitle: alias ? title : void 0,
-        desc: asText(fm["desc"]) || asText(fm["description"]),
-        cadence: asText(fm["cadence"]),
-        owner: asText(fm["owner"]),
-        mine: fm["mine"] === true || fm["owner"] === "me",
-        remote: asText(fm["remote"]),
-        personal: fm["personal"] === true,
-        items
+      const staff = this.filesIn(this.settings.teamFolder);
+      staff.forEach((file, idx) => {
+        const fm = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
+        const s = parseStaff(file.basename, file.path, fm);
+        if (!s.color) s.color = PEOPLE_COLORS[idx % PEOPLE_COLORS.length];
+        this.staff.push(s);
       });
-    }
-    for (const file of this.filesIn(this.settings.logsFolder)) {
-      const text = await this.app.vault.cachedRead(file);
-      this.logs.push(...parseLogMonth(text, file.path));
-    }
-    const ideasPath = normalizePath(this.settings.ideasFile);
-    const ideaFile = this.asFile(this.app.vault.getAbstractFileByPath(ideasPath));
-    if (ideaFile) {
-      const text = await this.app.vault.cachedRead(ideaFile);
-      const lines = text.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const body = [];
-        let j = i + 1;
-        while (j < lines.length && /^\s{2,}>/.test(lines[j])) {
-          body.push(lines[j].replace(/^\s*>\s?/, ""));
-          j++;
+      for (const file of this.filesIn(this.settings.feedsFolder)) {
+        const text = await this.app.vault.cachedRead(file);
+        const fm = this.app.metadataCache.getFileCache(file)?.frontmatter || {};
+        const lines = text.split(/\r?\n/);
+        const items = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (/^#/.test(lines[i])) continue;
+          if (!/^\s*[-*+]\s+/.test(lines[i])) continue;
+          const body = [];
+          let j = i + 1;
+          while (j < lines.length && /^\s{2,}>/.test(lines[j])) {
+            body.push(lines[j]);
+            j++;
+          }
+          const m = parseMsgLine(lines[i], file.basename, body);
+          if (m) items.push(m);
+          i = j - 1;
         }
-        const it = parseIdeaLine(lines[i], ideaFile.path, i, body.join("\n"));
-        if (it) this.ideas.push(it);
-        i = Math.max(i, j - 1);
+        const title = asText(fm["title"]) || file.basename;
+        const alias = asText(fm["alias"]);
+        this.feeds.push({
+          id: file.basename,
+          file: file.path,
+          name: alias || title,
+          alias: alias || void 0,
+          remoteTitle: alias ? title : void 0,
+          desc: asText(fm["desc"]) || asText(fm["description"]),
+          cadence: asText(fm["cadence"]),
+          owner: asText(fm["owner"]),
+          mine: fm["mine"] === true || fm["owner"] === "me",
+          remote: asText(fm["remote"]),
+          hub: asText(fm["hub"]),
+          personal: fm["personal"] === true,
+          items
+        });
       }
-    }
-    await this.loadTags();
-    const uniqBy = (list, key) => {
-      const seen = /* @__PURE__ */ new Set();
-      return list.filter((x) => seen.has(key(x)) ? false : (seen.add(key(x)), true));
-    };
-    this.tasks = uniqBy(this.tasks, (t2) => `${t2.file}#${t2.line}`);
-    this.logs = uniqBy(this.logs, (t2) => `${t2.file}#${t2.line}`);
-    this.feeds = uniqBy(this.feeds, (f) => f.file);
-    this.staff = uniqBy(this.staff, (s) => s.file);
-    await this.detectMilestoneEvents();
-    this.loaded = true;
-  }
-  async detectMilestoneEvents() {
-    const seen = {};
-    for (const m of this.milestones()) {
-      const key = `${m.project}::${m.name}`;
-      const done = m.tasks.length > 0 && m.tasks.every((t2) => t2.done);
-      seen[key] = done;
-      if (done && this.msDone[key] === false) {
-        await this.appendEvent({ kind: "ms.done", project: m.project, milestone: m.name });
+      for (const file of this.filesIn(this.settings.logsFolder)) {
+        const text = await this.app.vault.cachedRead(file);
+        this.logs.push(...parseLogMonth(text, file.path));
       }
+      const ideasPath = normalizePath(this.settings.ideasFile);
+      const ideaFile = this.asFile(this.app.vault.getAbstractFileByPath(ideasPath));
+      if (ideaFile) {
+        const text = await this.app.vault.cachedRead(ideaFile);
+        const lines = text.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const body = [];
+          let j = i + 1;
+          while (j < lines.length && /^\s{2,}>/.test(lines[j])) {
+            body.push(lines[j].replace(/^\s*>\s?/, ""));
+            j++;
+          }
+          const it = parseIdeaLine(lines[i], ideaFile.path, i, body.join("\n"));
+          if (it) this.ideas.push(it);
+          i = Math.max(i, j - 1);
+        }
+      }
+      await this.loadTags();
+      const uniqBy = (list, key) => {
+        const seen = /* @__PURE__ */ new Set();
+        return list.filter((x) => seen.has(key(x)) ? false : (seen.add(key(x)), true));
+      };
+      this.tasks = uniqBy(this.tasks, (t2) => `${t2.file}#${t2.line}`);
+      this.logs = uniqBy(this.logs, (t2) => `${t2.file}#${t2.line}`);
+      this.feeds = uniqBy(this.feeds, (f) => f.file);
+      this.staff = uniqBy(this.staff, (s) => s.file);
+      this.loaded = true;
+      if (this.dataChangeTimer === null && typeof window !== "undefined") {
+        this.dataChangeTimer = window.setTimeout(() => {
+          this.dataChangeTimer = null;
+          try {
+            this.onDataChange?.();
+          } catch (e) {
+            console.warn("TLT: \u6570\u636E\u53D8\u66F4\u56DE\u8C03\u5931\u8D25", e);
+          }
+        }, 0);
+      }
+    } finally {
+      this.loading = false;
     }
-    this.msDone = seen;
   }
   /* ---------------- 快捷命令用的读写 ---------------- */
   /** 事件流目录：<TLT>/events/YYYY-MM.md，一行一条，只追加（时间属性的底账） */
@@ -684,6 +943,13 @@ owner: me
    * 这是"时间属性"的底账：项目/里程碑/任务的产生与结束都记在这里，供将来的时间线图谱用。
    */
   async appendEvent(ev) {
+    try {
+      await this.appendEventInner(ev);
+    } catch (e) {
+      console.warn("TLT: \u4E8B\u4EF6\u6D41\u5199\u5165\u5931\u8D25\uFF08\u4E0D\u5F71\u54CD\u4EFB\u52A1\u672C\u8EAB\uFF09", e);
+    }
+  }
+  async appendEventInner(ev) {
     const now = /* @__PURE__ */ new Date();
     const pad = (n) => String(n).padStart(2, "0");
     const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
@@ -830,6 +1096,14 @@ ${stripped}`;
     });
     this.projectDescs[clean] = wantDesc;
     if (clean === from) return { ok: true, renamed: false, logs: 0 };
+    if (this.projectPins[from]) {
+      this.projectPins[clean] = true;
+      delete this.projectPins[from];
+    }
+    if (this.projectDescs[from] !== void 0) {
+      this.projectDescs[clean] = this.projectDescs[from];
+      delete this.projectDescs[from];
+    }
     let target = normalizePath(`${this.settings.tasksFolder}/${clean}.md`);
     if (this.asFile(this.app.vault.getAbstractFileByPath(target))) {
       let i = 2;
@@ -838,11 +1112,19 @@ ${stripped}`;
     }
     await this.app.vault.process(file, (data) => {
       const lines = data.split(/\r?\n/);
-      const i = lines.findIndex((l) => /^#\s+/.test(l));
-      if (i < 0) return `# ${clean}
-
-${data}`;
-      lines[i] = `# ${clean}`;
+      let fmEnd = -1;
+      if (/^---\s*$/.test(lines[0] ?? "")) {
+        for (let i2 = 1; i2 < lines.length; i2++) if (/^---\s*$/.test(lines[i2])) {
+          fmEnd = i2;
+          break;
+        }
+      }
+      const i = lines.findIndex((l, idx) => idx > fmEnd && /^#\s+/.test(l));
+      if (i >= 0) {
+        lines[i] = `# ${clean}`;
+        return lines.join("\n");
+      }
+      lines.splice(fmEnd + 1, 0, `# ${clean}`, "");
       return lines.join("\n");
     });
     await this.app.fileManager.renameFile(file, target);
@@ -914,6 +1196,47 @@ ${data}`;
     await this.appendEvent({ kind: "ms.created", project, milestone: clean });
     return true;
   }
+  /**
+   * 删除里程碑：只删 `## 小节` 这一行和它的状态行，
+   * **里面的任务不删**——搬出小节、挪到文件里第一个 `##` 之前（＝"不归里程碑"）。
+   */
+  async deleteMilestone(project, name) {
+    const file = await this.fileByPath(`${this.settings.tasksFolder}/${project}.md`);
+    if (!file) return false;
+    let touched = false;
+    await this.app.vault.process(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const head = lines.findIndex((l) => new RegExp(`^##\\s+${esc}\\s*$`).test(l));
+      if (head < 0) return data;
+      let end = lines.length;
+      for (let i = head + 1; i < lines.length; i++) if (/^##\s/.test(lines[i])) {
+        end = i;
+        break;
+      }
+      const keep = lines.slice(head + 1, end).filter((l) => !/\[ms::|\[ms-done::/.test(l));
+      while (keep.length && keep[0].trim() === "") keep.shift();
+      while (keep.length && keep[keep.length - 1].trim() === "") keep.pop();
+      const rest = [...lines.slice(0, head), ...lines.slice(end)];
+      const out = [];
+      for (const l of rest) {
+        if (l.trim() === "" && out.length && out[out.length - 1].trim() === "") continue;
+        out.push(l);
+      }
+      if (keep.length) {
+        let at = out.findIndex((l) => /^##\s/.test(l));
+        if (at < 0) at = out.length;
+        while (at > 0 && out[at - 1].trim() === "") at--;
+        out.splice(at, 0, ...keep, "");
+        if (out[at + keep.length + 1] !== void 0 && out[at + keep.length + 1].trim() === "") out.splice(at + keep.length + 1, 1);
+      }
+      touched = true;
+      return out.join("\n");
+    });
+    if (!touched) return false;
+    await this.appendEvent({ kind: "ms.deleted", project, milestone: name });
+    return true;
+  }
   /* ---------------- 写 ---------------- */
   asFile(f) {
     return f instanceof TFile ? f : null;
@@ -922,16 +1245,35 @@ ${data}`;
     return this.asFile(this.app.vault.getAbstractFileByPath(normalizePath(path)));
   }
   /** 只改目标那一行，不重写整个文件 */
-  async patchLine(path, lineNo, fn) {
+  /**
+   * 改某一行。**行号可能会漂**（同一文件里别处增删过行，比如刚在别处加了子项），
+   * 所以先核对这一行是不是那条任务：对不上就按标题找回来；
+   * 还是找不到就**不写**——宁可这次没生效，也不能把改动写到别人头上。
+   */
+  async patchLine(path, lineNo, fn, title) {
     const file = await this.fileByPath(path);
     if (!file) return false;
+    let ok = false;
     await this.app.vault.process(file, (data) => {
       const lines = data.split(/\r?\n/);
-      if (lineNo < 0 || lineNo >= lines.length) return data;
-      lines[lineNo] = fn(lines[lineNo]);
+      const isTask = (l) => /^\s*[-*+]\s+\[[ xX]\]/.test(l || "");
+      const onLine = lines[lineNo];
+      let i = lineNo;
+      const wrong = !onLine || title ? !isTask(onLine) || !onLine.includes(title) : !isTask(onLine);
+      if (wrong) {
+        const byTitle = title ? lines.findIndex((l) => isTask(l) && l.includes(title)) : -1;
+        i = byTitle >= 0 ? byTitle : -1;
+        if (i < 0 && !title && isTask(onLine)) i = lineNo;
+      }
+      if (i < 0 || i >= lines.length) {
+        console.warn("TLT: \u627E\u4E0D\u5230\u8981\u6539\u7684\u90A3\u4E00\u884C\uFF0C\u8FD9\u6B21\u8DF3\u8FC7", path, lineNo, title || "");
+        return data;
+      }
+      lines[i] = fn(lines[i]);
+      ok = true;
       return lines.join("\n");
     });
-    return true;
+    return ok;
   }
   /** 删除一条任务（连同它下面缩进的步骤） */
   /** 按文件 + 行号删掉一条任务（含紧跟的缩进步骤）。行号对不上时按标题兜底找一次。 */
@@ -1046,36 +1388,51 @@ ${data}`;
   }
   async toggleTask(t2) {
     const today = todayISO();
-    const willBeDone = !t2.done;
-    await this.patchLine(t2.file, t2.line, (raw) => {
+    let willBeDone = !t2.done;
+    const ok = await this.patchLine(t2.file, t2.line, (raw) => {
+      willBeDone = !/^\s*[-*+]\s+\[x\]/i.test(raw);
       const next = toggleTaskLine(raw);
       return setTaskField(next, "done", willBeDone ? today : null);
-    });
+    }, t2.title);
     await this.appendEvent({
       kind: willBeDone ? "task.done" : "task.reopen",
       project: t2.project,
       task: t2.title
     });
+    return ok;
+  }
+  /**
+   * 补改完成时间（忘了按时勾选时用）。
+   * 只认已完成的任务：把 `[done::]` 改成指定日期，`[x]` 保持。
+   * date 传 null 表示把完成时间清掉（仍然保持已完成，只是不再记日期）。
+   */
+  async setDoneAt(t2, date) {
+    const ok = await this.patchLine(t2.file, t2.line, (raw) => {
+      const done = toggleTaskLine(raw, true);
+      return setTaskField(done, "done", date);
+    }, t2.title);
+    if (ok) await this.appendEvent({ kind: "task.doneAt", project: t2.project, task: t2.title, note: date || "" });
+    return ok;
   }
   async setDue(t2, due) {
-    await this.patchLine(t2.file, t2.line, (l) => setTaskDue(l, due));
+    return this.patchLine(t2.file, t2.line, (l) => setTaskDue(l, due), t2.title);
   }
   /** 改任务的开始日（🛫）；传空串表示删掉 */
   async setStart(t2, start) {
-    await this.patchLine(t2.file, t2.line, (l) => {
+    return this.patchLine(t2.file, t2.line, (l) => {
       if (!start) return l.replace(/\s*🛫\s*\d{4}-\d{2}-\d{2}/g, "");
       if (/🛫\s*\d{4}-\d{2}-\d{2}/.test(l)) return l.replace(/🛫\s*\d{4}-\d{2}-\d{2}/, `\u{1F6EB} ${start}`);
       return l.replace(/(\[[^\]]*\]\s*)?$/, (tail) => ` \u{1F6EB} ${start}${tail}`);
-    });
+    }, t2.title);
   }
   async setField(t2, key, value) {
-    await this.patchLine(t2.file, t2.line, (l) => setTaskField(l, key, value));
+    return this.patchLine(t2.file, t2.line, (l) => setTaskField(l, key, value), t2.title);
   }
   /** 改任务标题：只换标题，🛫/📅 与 [field::] 段原样留在后面 */
   async setTitle(t2, title) {
     const body = title.trim();
-    if (!body) return;
-    await this.patchLine(t2.file, t2.line, (l) => {
+    if (!body) return false;
+    const ok = await this.patchLine(t2.file, t2.line, (l) => {
       const m = /^(\s*[-*+]\s+\[[ xX]\]\s+)(.*)$/.exec(l);
       if (!m) return l;
       const rest = m[2];
@@ -1083,7 +1440,27 @@ ${data}`;
       const fields2 = (rest.match(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g) || []).join(" ");
       const tail = [dates, fields2].filter(Boolean).join(" ");
       return `${m[1]}${body}${tail ? " " + tail : ""}`;
-    });
+    }, t2.title);
+    if (ok) await this.syncTaskEventTitles(t2, body);
+    return ok;
+  }
+  /** 任务改名后：把它名下所有日程事件行里的标题换成新的（按 [todo:: 任务文件] 认领，顺带修好历史不同步的） */
+  async syncTaskEventTitles(t2, title) {
+    let n = 0;
+    const paths = [...new Set(this.logs.filter((l) => l.taskFile === t2.file).map((l) => l.file))];
+    for (const path of paths) {
+      const file = await this.fileByPath(path);
+      if (!file) continue;
+      await this.app.vault.process(file, (data) => data.split(/\r?\n/).map((line) => {
+        if (!line.includes(`[todo:: ${t2.file}]`)) return line;
+        const m = /^(\s*[-*+]\s+(?:\d{2}:\d{2}\s*(?:[–-]|~)\s*\d{2}:\d{2}\s+)?)(.*)$/.exec(line);
+        if (!m) return line;
+        const fields2 = (m[2].match(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g) || []).join(" ");
+        n += 1;
+        return `${m[1]}${title}${fields2 ? " " + fields2 : ""}`;
+      }).join("\n"));
+    }
+    return n;
   }
   /** 把一条任务（连同缩进步骤）搬到另一个项目/里程碑下 */
   async moveTask(t2, project, milestone) {
@@ -1147,12 +1524,13 @@ ${milestone ? `## ${milestone}
     const path = normalizePath(`${this.settings.tasksFolder}/${project}.md`);
     let file = await this.fileByPath(path);
     const line = newTaskLine(t2);
+    const block = [line, ...(t2.steps ?? []).map((x) => `  - [${x.done ? "x" : " "}] ${x.text}`)];
     if (!file) {
       const head = `# ${project}
 
 ${milestone ? `## ${milestone}
 
-` : ""}${line}
+` : ""}${block.join("\n")}
 `;
       await this.createSafe(path, head);
       return;
@@ -1167,13 +1545,13 @@ ${milestone ? `## ${milestone}
             if (/^#{1,2}\s/.test(lines[i])) break;
             if (/^\s*[-*+]\s+\[.\]/.test(lines[i])) anchor = i + 1;
           }
-          lines.splice(anchor, 0, line);
+          lines.splice(anchor, 0, ...block);
           return lines.join("\n");
         }
-        lines.push("", `## ${milestone}`, "", line);
+        lines.push("", `## ${milestone}`, "", ...block);
         return lines.join("\n");
       }
-      lines.push(line);
+      lines.push(...block);
       return lines.join("\n");
     });
   }
@@ -1358,6 +1736,10 @@ cadence: ${cadence}
     return target;
   }
   async publishSource(from, opts) {
+    if (opts.hub && opts.hub.trim()) {
+      this.settings.lastHub = opts.hub.trim().replace(/\/$/, "");
+      await this.saveSettingsSafe();
+    }
     const name = (opts.name || "").trim();
     if (!name) return { ok: false, reason: "empty" };
     const rememberedId = (this.settings.feedIds || {})[from.id];
@@ -1604,7 +1986,54 @@ ${line}
       lines.splice(start, end - start, ...head.split("\n"));
       return lines.join("\n");
     });
+    await this.syncPublishedFeed(feedId);
     return true;
+  }
+  /**
+   * 删一条消息（连同它的引用块正文）。
+   * 只有自己拥有的源能删；如果是**已发布**的源，删完顺手把这份最新清单推上去——
+   * 服务端是整份替换（/publish），所以订阅者下一轮拉取就少掉这条。
+   * 返回 pushed 让界面能如实说"推上去了 / 下次推送再同步"。
+   */
+  async deleteMessage(feedId, msg) {
+    const feed = this.feeds.find((f) => f.id === feedId);
+    const path = feed ? feed.file : normalizePath(`${this.settings.feedsFolder}/${feedId}.md`);
+    const file = await this.fileByPath(path);
+    if (!file) return { ok: false, pushed: false };
+    let ok = false;
+    await this.app.vault.process(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      const hit = (l) => /^\s*[-*+]\s+/.test(l) && l.includes(msg.title);
+      let start = lines.findIndex((l) => hit(l) && l.includes(`[mid:: ${msg.id}]`));
+      if (start < 0) start = lines.findIndex(hit);
+      if (start < 0) return data;
+      let end = start + 1;
+      while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
+      lines.splice(start, end - start);
+      ok = true;
+      return lines.join("\n");
+    });
+    if (!ok || !feed) return { ok, pushed: false };
+    return { ok, pushed: await this.syncPublishedFeed(feedId) };
+  }
+  /**
+   * 已发布的源改完（增/删/改消息）之后：先把内存跟文件对齐，再把**最新整份清单**推上去。
+   * 一定要先 load()：不重读的话 publishFeed 拿的是旧的 items，删除根本传不到服务端。
+   */
+  async syncPublishedFeed(feedId) {
+    const pid = (this.settings.feedIds || {})[feedId];
+    await this.load();
+    const feed = this.feeds.find((f) => f.id === feedId) || this.feeds.find((f) => f.file.endsWith(`/${pid}.md`));
+    if (!feed) return false;
+    const hub = feed.hub || this.settings.lastHub || "";
+    if (!pid || !hub) return false;
+    try {
+      await this.publishFeed(feed, hub, pid);
+      return true;
+    } catch (e) {
+      console.warn("TLT: \u63A8\u9001\u5931\u8D25\uFF0C\u4E0B\u6B21\u63A8\u9001\u4F1A\u8865\u4E0A", e);
+      return false;
+    }
   }
   /** 改写记录正文：替换该行后面的引用块 */
   /** 改一条记录的时间段（日程拖拽用）：只动行首的 09:30–11:00 那一截 */
@@ -1623,6 +2052,96 @@ ${line}
     });
     return ok;
   }
+  /**
+   * 改一条记录：标题 / 正文都能改。
+   * 行首的 `09:30–11:00` 和行尾的字段（[proj::] / [kind::]）都原样保留，只换中间那截标题。
+   */
+  async updateLog(log, patch) {
+    const file = await this.fileByPath(log.file);
+    if (!file) return false;
+    await this.app.vault.process(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      let start = log.line;
+      if (!/^\s*[-*+]\s+/.test(lines[start] || "")) {
+        start = lines.findIndex((l) => l.includes(log.title) && /^\s*[-*+]\s+/.test(l));
+        if (start < 0) return data;
+      }
+      const next = patch.title?.trim();
+      if (next) {
+        const m = /^(\s*[-*+]\s+(?:\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2}\s+)?)([\s\S]*?)((?:\s+\[[^\]]*(?:\]\][^\]]*)*\])*)\s*$/.exec(lines[start]);
+        if (m) lines[start] = `${m[1]}${next}${m[3] ? " " + m[3].trim() : ""}`;
+      }
+      if (patch.body !== void 0) {
+        let end = start + 1;
+        while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
+        const quoted = patch.body.trim() ? patch.body.trim().split(/\r?\n/).map((l) => `  > ${l}`) : [];
+        lines.splice(start + 1, end - start - 1, ...quoted);
+      }
+      return lines.join("\n");
+    });
+    return true;
+  }
+  /**
+   * 找到"这条任务/记录自己的缩进子块"的起止行，以及其中 `  > ` 备注行的行号。
+   * 任务版和记录版的区别：任务的备注上面可能夹着子项，所以要扫**整个子块**，不能只看紧邻的行。
+   */
+  locateBlock(lines, t2) {
+    const isItem = (l) => /^\s*[-*+]\s+/.test(l || "");
+    let start = t2.line >= 0 && lines[t2.line] && isItem(lines[t2.line]) ? t2.line : -1;
+    if (start < 0 || !lines[start].includes(t2.title)) {
+      const byTitle = lines.findIndex((l) => isItem(l) && l.includes(t2.title));
+      start = byTitle;
+    }
+    if (start < 0) return null;
+    let end = start + 1;
+    while (end < lines.length && /^\s{2,}\S/.test(lines[end])) end++;
+    const noteAt = [];
+    for (let i = start + 1; i < end; i++) if (/^\s{2,}>/.test(lines[i])) noteAt.push(i);
+    return { start, end, noteAt };
+  }
+  /** 把备注原文写成缩进引用行 */
+  noteToLines(note) {
+    const body = note.replace(/\s+$/, "");
+    return body ? body.split(/\r?\n/).map((l) => `  > ${l}`) : [];
+  }
+  /**
+   * 写任务的**整段**备注（通用说明 + 所有按天条目一起换掉）。
+   * 只动 `  > ` 那些行：子项、你自己的其它缩进行一律不碰。
+   */
+  async setTaskNote(t2, note) {
+    const file = await this.fileByPath(t2.file);
+    if (!file) return false;
+    let ok = false;
+    await this.app.vault.process(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      const loc = this.locateBlock(lines, t2);
+      if (!loc) return data;
+      const fresh = this.noteToLines(note);
+      const drop = /* @__PURE__ */ new Set();
+      let anchor = loc.start;
+      for (let i = loc.start + 1; i < loc.end; i++) {
+        if (/^\s{2,}>/.test(lines[i])) drop.add(i);
+        else if (/^\s{2,}[-*+]\s+\[[ xX]\]/.test(lines[i])) anchor = i;
+      }
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (!drop.has(i)) out.push(lines[i]);
+        if (i === anchor) out.push(...fresh);
+      }
+      ok = true;
+      return out.join("\n");
+    });
+    if (ok) await this.appendEvent({ kind: "task.note", project: t2.project, milestone: t2.milestone, task: t2.title });
+    return ok;
+  }
+  /** 只换"通用说明"，按天条目原样保留 */
+  async setTaskGeneralNote(t2, text) {
+    return this.setTaskNote(t2, setNoteGeneral(t2.note || "", text));
+  }
+  /** 写某一天的条目（text 为空＝删掉这天）；不动通用说明与别的日子 */
+  async setTaskNoteEntry(t2, date, text) {
+    return this.setTaskNote(t2, upsertNoteEntry(t2.note || "", date, text));
+  }
   async updateLogBody(log, body) {
     const file = await this.fileByPath(log.file);
     if (!file) return false;
@@ -1637,6 +2156,74 @@ ${line}
       while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
       const quoted = body.trim() ? body.trim().split(/\r?\n/).map((l) => `  > ${l}`) : [];
       lines.splice(start + 1, end - start - 1, ...quoted);
+      return lines.join("\n");
+    });
+    return true;
+  }
+  /**
+   * 把一条记录挪到另一天：删掉原位置那行（含正文），插到目标日期的 `## 日期` 段里。
+   * 跨天拖动记录块用的——记录是"实际发生的事"，挪位置就是改它记在哪一天。
+   */
+  async moveLogToDate(log, dateISO) {
+    const file = await this.fileByPath(log.file);
+    if (!file) return false;
+    const month = dateISO.slice(0, 7);
+    const sameFile = log.file.endsWith(`/${month}.md`);
+    const line = newLogLine({ st: log.st, en: log.en, title: log.title, project: log.project, body: log.note });
+    if (sameFile) {
+      let ok = false;
+      await this.app.vault.process(file, (data) => {
+        const lines = data.split(/\r?\n/);
+        let start = lines.findIndex((l) => /^\s*[-*+]\s+/.test(l) && l.includes(`[mid:: ${log.id}]`));
+        if (start < 0) start = lines.findIndex((l) => /^\s*[-*+]\s+\d{1,2}:\d{2}/.test(l) && l.includes(log.title));
+        if (start < 0) return data;
+        let end = start + 1;
+        while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
+        lines.splice(start, end - start);
+        const h = lines.findIndex((l) => new RegExp(`^##\\s+${dateISO}\\s*$`).test(l));
+        const body = log.note ? [`  > ${log.note.replace(/\n/g, "\n  > ")}`] : [];
+        if (h >= 0) {
+          let last = h + 1;
+          for (let i = h + 1; i < lines.length; i++) {
+            if (/^##\s/.test(lines[i])) break;
+            if (/^\s*[-*+]\s+/.test(lines[i])) last = i + 1;
+          }
+          lines.splice(last, 0, line, ...body);
+        } else {
+          lines.push("", `## ${dateISO}`, "", line, ...body);
+        }
+        ok = true;
+        return lines.join("\n");
+      });
+      return ok;
+    }
+    await this.deleteLog(log);
+    await this.ensureFolder(this.settings.logsFolder);
+    const path = normalizePath(`${this.settings.logsFolder}/${month}.md`);
+    let target = this.asFile(this.app.vault.getAbstractFileByPath(path));
+    if (!target) {
+      await this.createSafe(path, `# \u8BB0\u5F55 ${month}
+
+## ${dateISO}
+
+${line}
+`);
+      return true;
+    }
+    await this.app.vault.process(target, (data) => {
+      const lines = data.split(/\r?\n/);
+      const h = lines.findIndex((l) => new RegExp(`^##\\s+${dateISO}\\s*$`).test(l));
+      const body = log.note ? [`  > ${log.note.replace(/\n/g, "\n  > ")}`] : [];
+      if (h >= 0) {
+        let last = h + 1;
+        for (let i = h + 1; i < lines.length; i++) {
+          if (/^##\s/.test(lines[i])) break;
+          if (/^\s*[-*+]\s+/.test(lines[i])) last = i + 1;
+        }
+        lines.splice(last, 0, line, ...body);
+      } else {
+        lines.push("", `## ${dateISO}`, "", line, ...body);
+      }
       return lines.join("\n");
     });
     return true;
@@ -1724,11 +2311,24 @@ ${line}
       await this.app.vault.process(file, (data) => data.split(/\r?\n/).map((l) => /^\s*[-*+]\s+/.test(l) && l.replace(/^\s*[-*+]\s*/, "").trim() === from ? `- ${n}` : l).join("\n"));
     }
     for (const it of this.ideas) {
-      if (!(it.tags || []).includes(from)) continue;
-      it.tags = (it.tags || []).map((t2) => t2 === from ? n : t2);
-      await this.updateIdea(it);
+      let touched = false;
+      if (it.type === from) {
+        it.type = "";
+        touched = true;
+      }
+      if (it.stage === from) {
+        it.stage = "";
+        touched = true;
+      }
+      if ((it.tags || []).includes(from)) {
+        it.tags = (it.tags || []).map((t2) => t2 === from ? n : t2);
+        touched = true;
+      } else if (touched) {
+        it.tags = [...(it.tags || []).filter((t2) => t2 !== n), n];
+      }
+      if (touched) await this.updateIdea(it);
     }
-    this.tags = this.tags.map((t2) => t2 === from ? n : t2);
+    this.tags = this.tags.map((t2) => t2 === from ? n : t2).filter((t2, i, a) => a.indexOf(t2) === i);
     return true;
   }
   async deleteTag(name) {
@@ -1738,9 +2338,20 @@ ${line}
 `);
     }
     for (const it of this.ideas) {
-      if (!(it.tags || []).includes(name)) continue;
-      it.tags = (it.tags || []).filter((t2) => t2 !== name);
-      await this.updateIdea(it);
+      let touched = false;
+      if (it.type === name) {
+        it.type = "";
+        touched = true;
+      }
+      if (it.stage === name) {
+        it.stage = "";
+        touched = true;
+      }
+      if ((it.tags || []).includes(name)) {
+        it.tags = (it.tags || []).filter((t2) => t2 !== name);
+        touched = true;
+      }
+      if (touched) await this.updateIdea(it);
     }
     this.tags = this.tags.filter((t2) => t2 !== name);
     return true;
@@ -1748,8 +2359,7 @@ ${line}
   async addIdea(it) {
     const path = normalizePath(this.settings.ideasFile);
     let file = await this.fileByPath(path);
-    const line = `- ${it.title} [at:: ${todayISO()}]` + (it.tags && it.tags.length ? ` [tags:: ${it.tags.join(", ")}]` : "") + (it.body ? `
-  > ${it.body}` : "");
+    const line = `- ${it.title} [at:: ${todayISO()}]` + (it.tags && it.tags.length ? ` [tags:: ${it.tags.join(", ")}]` : "") + (it.body ? "\n" + it.body.split(/\r?\n/).map((l) => `  > ${l}`).join("\n") : "");
     if (!file) {
       await this.createSafe(path, `# \u60F3\u6CD5\u6C60
 
@@ -1799,20 +2409,58 @@ ${line}
     return true;
   }
   /* ---------------- 人员 ---------------- */
-  async addStaff(name) {
-    const path = normalizePath(`${this.settings.teamFolder}/${name}.md`);
-    if (this.app.vault.getAbstractFileByPath(path)) return false;
+  /**
+   * 删除消息源——**只允许删个人源**。
+   * 发布过的源要先「取消发布」（内容搬回个人），订阅来的源走「取消订阅」——
+   * 这两类都不该被直接删掉（前者服务端还挂着一份，后者是别人的东西）。
+   */
+  async removeFeed(feed) {
+    if (feed.mine && !feed.personal) return { ok: false, reason: "mine" };
+    if (feed.remote) return { ok: false, reason: "remote" };
+    const file = await this.fileByPath(feed.file);
+    if (!file) return { ok: false, reason: "missing" };
+    await this.app.fileManager.trashFile(file);
+    this.feeds = this.feeds.filter((f) => f.file !== feed.file);
+    return { ok: true };
+  }
+  /** 这个源里有多少条消息（删之前提示用） */
+  feedItemCount(feed) {
+    return feed.items.length;
+  }
+  /** 新建一个个人消息源（feeds/<名字>.md，personal: true） */
+  async createPersonalFeed(name) {
+    const clean = name.trim().replace(/[\\/:*?"<>|]/g, "-");
+    if (!clean) return false;
+    const path = normalizePath(`${this.settings.feedsFolder}/${clean}.md`);
+    if (this.asFile(this.app.vault.getAbstractFileByPath(path))) return false;
+    await this.ensureFolder(this.settings.feedsFolder);
+    await this.createSafe(path, `---
+title: ${clean}
+personal: true
+owner: me
+---
+
+# ${clean}
+
+`);
+    return true;
+  }
+  async addStaff(name, role) {
+    const clean = name.trim().replace(/[\\/:*?"<>|]/g, "-");
+    if (!clean) return false;
+    const path = normalizePath(`${this.settings.teamFolder}/${clean}.md`);
+    if (this.asFile(this.app.vault.getAbstractFileByPath(path))) return false;
     await this.ensureFolder(this.settings.teamFolder);
     await this.createSafe(path, `---
 tlt: staff
-role: \u7B97\u6CD5\u5DE5\u7A0B\u5E08
+role: ${(role || "\u7B97\u6CD5\u5DE5\u7A0B\u5E08").trim()}
 capacity: 100
 days: 5
 skills: []
 status: active
 ---
 
-# ${name}
+# ${clean}
 `);
     return true;
   }
@@ -1868,19 +2516,26 @@ status: active
       method: "POST",
       body: { id: pid, title: feed.name, desc: feed.desc, owner }
     });
-    const items = feed.items.map((m, i) => ({
-      mid: `${pid}-${m.date}-${i}`,
-      date: m.date,
-      title: m.title,
-      kind: m.kind,
-      place: m.place,
-      who: m.who,
-      star: m.star,
-      state: m.state,
-      until: m.until,
-      ended: m.ended,
-      body: m.body
-    }));
+    const slug = (t2) => t2.trim().replace(/\s+/g, "_").replace(/[[\]:#|]/g, "").slice(0, 40) || "msg";
+    const seenMid = /* @__PURE__ */ new Map();
+    const items = feed.items.map((m) => {
+      const base2 = `${pid}-${m.date}-${slug(m.title)}`;
+      const n = (seenMid.get(base2) || 0) + 1;
+      seenMid.set(base2, n);
+      return {
+        mid: n > 1 ? `${base2}-${n}` : base2,
+        date: m.date,
+        title: m.title,
+        kind: m.kind,
+        place: m.place,
+        who: m.who,
+        star: m.star,
+        state: m.state,
+        until: m.until,
+        ended: m.ended,
+        body: m.body
+      };
+    });
     return await this.httpJson(`${base}/publish`, {
       method: "POST",
       body: { id: pid, title: feed.name, items }
@@ -1898,8 +2553,125 @@ status: active
   }
   /** 给拉取服务加一个订阅地址 */
   /** 订阅（按规范化 URL 去重，返回 { ok, count, existed }） */
-  async subscribeRemote(syncUrl, feedUrl, name) {
-    const base = syncUrl.replace(/\/$/, "");
+  /**
+   * 订阅一个源：**直接抓这个地址**，不再要求先配一个"同步服务"。
+   * 传进来的就是源本身的 URL（TLT feed JSON 或 RSS/Atom），多少不同 IP 都可以。
+   */
+  async subscribeRemote(feedUrl, name) {
+    const url = feedUrl.trim();
+    if (!url) return { ok: false, count: 0, reason: "empty" };
+    const myIds = new Set(Object.values(this.settings.feedIds || {}));
+    this.feeds.filter((f) => f.mine).forEach((f) => myIds.add(f.id));
+    const inUrl = /[?&]id=([^&]+)/.exec(url)?.[1] ?? "";
+    if (inUrl && myIds.has(inUrl)) return { ok: false, count: 0, existed: true, reason: "self" };
+    const list0 = this.settings.subs || [];
+    if (list0.some((u) => u === url)) return { ok: true, count: list0.length, existed: true };
+    let remote;
+    try {
+      remote = await this.fetchFeedRemote(url);
+    } catch (e) {
+      return { ok: false, count: 0, reason: "fetch", error: String(e) };
+    }
+    const r = await this.applyRemoteFeed({
+      url,
+      ok: true,
+      title: name?.trim() || remote.title,
+      owner: remote.owner,
+      items: remote.items,
+      fetchedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    this.settings.subs = [...list0, url];
+    await this.saveSettingsSafe();
+    await this.load();
+    return { ok: true, count: r.added, existed: false };
+  }
+  /** 把这个源的发布目标记进文件（frontmatter 的 hub:），下次推送/展示订阅地址都用它 */
+  async setFeedHub(feed, hub) {
+    const file = await this.fileByPath(feed.file);
+    if (!file || !hub) return false;
+    const clean = hub.trim().replace(/\/$/, "");
+    await this.app.vault.process(file, (text) => {
+      if (/^hub:\s*/m.test(text)) return text.replace(/^hub:\s*.*$/m, `hub: ${clean}`);
+      if (/^---\r?\n/.test(text)) return text.replace(/^---\r?\n/, `---
+hub: ${clean}
+`);
+      return `---
+hub: ${clean}
+---
+
+${text}`;
+    });
+    feed.hub = clean;
+    return true;
+  }
+  /** 忘掉一个订阅（本地记录）：文件由调用方决定删还是留 */
+  async forgetSub(feedUrl) {
+    this.settings.subs = (this.settings.subs || []).filter((u) => u !== feedUrl);
+    await this.saveSettingsSafe();
+    return true;
+  }
+  /** 兼容旧调用：现在只清本地那条订阅记录（服务端订阅表不再参与拉取） */
+  async unsubscribeRemote(syncUrl, feedUrl) {
+    return this.forgetSub(feedUrl);
+  }
+  /**
+   * 直接抓一个订阅地址——**不经过任何"同步服务"**。
+   * 支持两种：TLT 的源 JSON（{title, owner, items[]}）和 RSS / Atom（XML）。
+   * 这样订阅多少个不同 IP 的源都行，每个源只管自己的地址。
+   */
+  async fetchFeedRemote(url) {
+    const res = await requestUrl({ url, method: "GET", throw: false });
+    const text = res.text ?? "";
+    if (/^\s*</.test(text)) return this.parseFeedXml(text);
+    const data = JSON.parse(text);
+    return {
+      title: asText(data.title) || this.hostOf(url),
+      owner: asText(data.owner),
+      items: Array.isArray(data.items) ? data.items : [],
+      at: asText(data.updated) || (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  /** RSS / Atom → 统一的消息条目（尽量宽松：取得到就取，取不到就跳过） */
+  parseFeedXml(xml) {
+    const doc = new DOMParser().parseFromString(xml, "text/xml");
+    const isAtom = !!doc.querySelector("feed");
+    const feedEl = doc.querySelector(isAtom ? "feed" : "channel");
+    const title = asText(feedEl?.querySelector(isAtom ? ":scope > title" : "title")?.textContent).trim();
+    const owner = asText(feedEl?.querySelector(isAtom ? "author > name" : "managingEditor")?.textContent).trim();
+    const iso2 = (raw) => {
+      const t2 = Date.parse(asText(raw));
+      if (Number.isNaN(t2)) return "";
+      const d = new Date(t2);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+    const items = [];
+    doc.querySelectorAll(isAtom ? "entry" : "item").forEach((el2) => {
+      const t2 = asText(el2.querySelector(isAtom ? "title" : "title")?.textContent).trim();
+      if (!t2) return;
+      const date = iso2(el2.querySelector(isAtom ? "updated" : "pubDate")?.textContent);
+      const link = asText(el2.querySelector(isAtom ? "id" : "guid")?.textContent) || asText(el2.querySelector(isAtom ? "link" : "link")?.textContent);
+      const body = asText(el2.querySelector(isAtom ? "summary" : "description")?.textContent).trim();
+      items.push({ mid: link || void 0, date, title: t2, kind: "note", body: body || void 0 });
+    });
+    return { title: title || "\u8BA2\u9605\u6E90", owner, items };
+  }
+  hostOf(url) {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  }
+  /** 从拉取服务同步：把远端消息写进 TLT/feeds/<id>.md（按 mid 去重） */
+  /**
+   * 我订阅了哪些源。
+   * 以前靠服务端的 /pull（那是**全服务器共用的一张订阅表**，别人订的也会回来），
+   * 于是"订阅一个源却收到所有人发布的所有源"。现在以本地记录为准：
+   * settings.subs（显式订阅过的 URL）＋ 库里已有的远程源（老数据的迁移来源）。
+   */
+  mySubs() {
+    const fromSettings = this.settings.subs || [];
+    const fromFiles = this.feeds.map((f) => f.remote).filter((u) => !!u);
     const norm = (u) => {
       try {
         const x = new URL(u);
@@ -1908,54 +2680,37 @@ status: active
         return u;
       }
     };
-    const myIds = new Set(Object.values(this.settings.feedIds || {}));
-    this.feeds.filter((f) => f.mine).forEach((f) => myIds.add(f.id));
-    const inUrl = /[?&]id=([^&]+)/.exec(decodeURIComponent(norm(feedUrl)))?.[1] ?? "";
-    if (inUrl && myIds.has(inUrl)) {
-      return { ok: false, count: 0, existed: true, reason: "self" };
-    }
-    const cur = await this.httpJson(`${base}/subscriptions`).catch(() => ({ subs: [] }));
-    const subs = cur.subs ?? [];
-    if (subs.some((sub) => norm(sub.url ?? "") === norm(feedUrl))) {
-      return { ok: true, count: subs.length, existed: true };
-    }
-    const res = await this.httpJson(`${base}/subscribe`, { method: "POST", body: { url: feedUrl, name } });
-    return { ...res, existed: false };
+    const out = [];
+    [...fromSettings, ...fromFiles].forEach((u) => {
+      if (u && !out.includes(norm(u))) out.push(norm(u));
+    });
+    return out;
   }
-  async unsubscribeRemote(syncUrl, feedUrl) {
-    const base = syncUrl.replace(/\/$/, "");
-    try {
-      await this.httpJson(`${base}/subscribe?url=${encodeURIComponent(feedUrl)}`, { method: "DELETE" });
-      return true;
-    } catch {
-      return false;
+  /**
+   * 把"一个远端源的整份清单"落进本地 feeds/<id>.md（按 mid 去重、服务端没有的就删）。
+   * 订阅（首次）与同步（每次）都走这里，保证两条路径行为一致。
+   */
+  async applyRemoteFeed(feed) {
+    let added = 0, updated = 0, removed = 0;
+    const items = feed.items ?? [];
+    if (!feed.ok) return { added, updated, removed };
+    const title = asText(feed.title) || asText(feed.id) || "\u8FDC\u7A0B\u6E90";
+    const rawId = title;
+    const id = rawId.replace(/[\\/:*?"<>|]/g, "-");
+    const owner = asText(feed.owner) || "";
+    const url = asText(feed.url);
+    const known = this.feeds.find((x) => x.remote && url && x.remote === url);
+    const localId = known ? known.id : `\u8FDC\u7A0B-${id}`;
+    const path = known ? known.file : normalizePath(`${this.settings.feedsFolder}/\u8FDC\u7A0B-${id}.md`);
+    let file = this.asFile(this.app.vault.getAbstractFileByPath(path));
+    if (!file && known) {
+      file = this.asFile(this.app.vault.getAbstractFileByPath(normalizePath(`${this.settings.feedsFolder}/\u8FDC\u7A0B-${id}.md`)));
     }
-  }
-  /** 从拉取服务同步：把远端消息写进 TLT/feeds/<id>.md（按 mid 去重） */
-  async pullFromHub(syncUrl) {
-    const base = syncUrl.replace(/\/$/, "");
-    const data = await this.httpJson(`${base}/pull`);
-    let added = 0, updated = 0;
-    for (const feed of data.feeds ?? []) {
-      const items = feed.items ?? [];
-      if (!feed.ok || !items.length) continue;
-      const title = asText(feed.title) || asText(feed.id) || "\u8FDC\u7A0B\u6E90";
-      const rawId = title;
-      const id = rawId.replace(/[\\/:*?"<>|]/g, "-");
-      const owner = asText(feed.owner) || "";
-      const url = asText(feed.url);
-      const known = this.feeds.find((x) => x.remote && url && x.remote === url);
-      const localId = known ? known.id : `\u8FDC\u7A0B-${id}`;
-      const path = known ? known.file : normalizePath(`${this.settings.feedsFolder}/\u8FDC\u7A0B-${id}.md`);
-      let file = this.asFile(this.app.vault.getAbstractFileByPath(path));
-      if (!file && known) {
-        file = this.asFile(this.app.vault.getAbstractFileByPath(normalizePath(`${this.settings.feedsFolder}/\u8FDC\u7A0B-${id}.md`)));
-      }
-      if (!file) {
-        await this.ensureFolder(this.settings.feedsFolder);
-        await this.createSafe(
-          path,
-          `---
+    if (!file) {
+      await this.ensureFolder(this.settings.feedsFolder);
+      await this.createSafe(
+        path,
+        `---
 title: ${title}
 remote: ${asText(feed.url)}${owner ? `
 owner: ${owner}` : ""}
@@ -1965,49 +2720,93 @@ own: false
 # ${title}
 
 `
-        );
-        file = this.asFile(this.app.vault.getAbstractFileByPath(path));
-        if (!file) return;
-      }
-      const cur = file ? await this.app.vault.cachedRead(file) : "";
-      const alias = /^alias:\s*(.+)$/m.exec(cur)?.[1]?.trim() || "";
-      const header = file ? `---
+      );
+      file = this.asFile(this.app.vault.getAbstractFileByPath(path));
+      if (!file) return;
+    }
+    const cur = file ? await this.app.vault.cachedRead(file) : "";
+    const alias = /^alias:\s*(.+)$/m.exec(cur)?.[1]?.trim() || "";
+    const header = file ? `---
 title: ${title}
 remote: ${url}${owner ? `
 owner: ${owner}` : ""}${alias ? `
 alias: ${alias}` : ""}
 own: false
 ---` : "";
-      if (header) {
-        await this.app.vault.process(file, (text) => {
-          const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-          return `${header}
+    if (header) {
+      await this.app.vault.process(file, (text) => {
+        const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+        return `${header}
 
 ${body.replace(/^\s+/, "")}`;
-        });
-      }
-      await this.app.vault.process(file, (text) => {
-        const lines = text.split(/\r?\n/);
-        for (const it of items) {
-          const mid = asText(it.mid) || `${localId}-${asText(it.date)}-${asText(it.title)}`;
-          const idx = lines.findIndex((l) => l.includes(`[mid:: ${mid}]`));
-          const stateField = it.state === "ended" ? " [state:: ended]" : "";
-          if (idx >= 0) {
-            if (it.state === "ended" && !lines[idx].includes("[state:: ended]")) {
-              lines[idx] = lines[idx] + stateField;
-              updated++;
-            }
-            continue;
-          }
-          const head = `- ${asText(it.date)} ${asText(it.title)}` + (it.kind && it.kind !== "note" ? ` [kind:: ${it.kind}]` : "") + (it.place ? ` [place:: ${it.place}]` : "") + (it.who?.length ? ` [who:: ${it.who.join(", ")}]` : "") + (it.star ? ` [star:: true]` : "") + (it.until ? ` [until:: ${it.until}]` : "") + (it.ended ? ` [ended:: ${it.ended}]` : "") + stateField + ` [mid:: ${mid}]`;
-          const body = it.body ? [`  > ${String(it.body).replace(/\n/g, "\n  > ")}`] : [];
-          lines.push(head, ...body);
-          added++;
-        }
-        return lines.join("\n");
       });
     }
-    return { added, updated, at: data.pulledAt };
+    await this.app.vault.process(file, (text) => {
+      const lines = text.split(/\r?\n/);
+      for (const it of items) {
+        const mid = asText(it.mid) || `${localId}-${asText(it.date)}-${asText(it.title)}`;
+        const idx = lines.findIndex((l) => l.includes(`[mid:: ${mid}]`));
+        const stateField = it.state === "ended" ? " [state:: ended]" : "";
+        if (idx >= 0) {
+          if (it.state === "ended" && !lines[idx].includes("[state:: ended]")) {
+            lines[idx] = lines[idx] + stateField;
+            updated++;
+          }
+          continue;
+        }
+        const head = `- ${asText(it.date)} ${asText(it.title)}` + (it.kind && it.kind !== "note" ? ` [kind:: ${it.kind}]` : "") + (it.place ? ` [place:: ${it.place}]` : "") + (it.who?.length ? ` [who:: ${it.who.join(", ")}]` : "") + (it.star ? ` [star:: true]` : "") + (it.until ? ` [until:: ${it.until}]` : "") + (it.ended ? ` [ended:: ${it.ended}]` : "") + stateField + ` [mid:: ${mid}]`;
+        const body = it.body ? [`  > ${String(it.body).replace(/\n/g, "\n  > ")}`] : [];
+        lines.push(head, ...body);
+        added++;
+      }
+      const serverKeys = new Set(items.map((it) => msgKeyOf(asText(it.date), asText(it.title), asText(it.kind) || "note")));
+      const keep = [];
+      for (let i = 0; i < lines.length; i++) {
+        const hasMid = /\[mid::\s*[^\]]+\]/.test(lines[i]);
+        const parsed = hasMid ? parseMsgLine(lines[i], localId, []) : null;
+        if (!parsed || serverKeys.has(msgKeyOf(parsed.date, parsed.title, parsed.kind))) {
+          keep.push(lines[i]);
+          continue;
+        }
+        while (i + 1 < lines.length && /^\s{2,}>/.test(lines[i + 1])) i++;
+        removed += 1;
+      }
+      return keep.join("\n");
+    });
+    return { added, updated, removed };
+  }
+  /**
+   * 同步订阅：**逐个直接抓每个源自己的地址**（不再经过一个统一的"拉取服务"）。
+   * onlyRemote 传了就只同步那一个（右栏「立即同步」）。
+   */
+  async syncSubscriptions(onlyRemote) {
+    let mine = this.mySubs();
+    if (onlyRemote) mine = mine.filter((u) => u === onlyRemote);
+    const failed = [];
+    let added = 0, updated = 0, removed = 0;
+    for (const url of mine) {
+      try {
+        const remote = await this.fetchFeedRemote(url);
+        const r = await this.applyRemoteFeed({
+          url,
+          ok: true,
+          title: remote.title,
+          owner: remote.owner,
+          items: remote.items,
+          fetchedAt: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        added += r.added;
+        updated += r.updated;
+        removed += r.removed;
+      } catch {
+        failed.push(url);
+      }
+    }
+    return { added, updated, removed, failed, at: (/* @__PURE__ */ new Date()).toISOString() };
+  }
+  /** 兼容旧名字：内部就是同步订阅 */
+  async pullFromHub(_syncUrl, onlyRemote) {
+    return this.syncSubscriptions(onlyRemote);
   }
   /* ---------------- 派生 ---------------- */
   allTasks() {
@@ -2018,6 +2817,10 @@ ${body.replace(/^\s+/, "")}`;
   }
   milestones(project) {
     const map = /* @__PURE__ */ new Map();
+    for (const [proj, names] of this.projectSections) {
+      if (project && proj !== project) continue;
+      for (const n of names) map.set(`${proj}::${n}`, []);
+    }
     for (const t2 of this.tasks) {
       if (project && t2.project !== project) continue;
       if (!t2.milestone) continue;
@@ -2026,8 +2829,58 @@ ${body.replace(/^\s+/, "")}`;
     }
     return Array.from(map.entries()).map(([k, tasks]) => {
       const [p, n] = k.split("::");
-      return { name: n, project: p, tasks };
+      return { name: n, project: p, tasks, meta: this.msMeta.get(k) };
     });
+  }
+  /**
+   * 里程碑算不算已完成：**只看显式标记**（`[ms:: 🌕]` / 卡片上的 ✓）。
+   * 任务全勾完不再自动等于完成——里程碑是"交付节点"，勾任务只是"我这边干完了"。
+   */
+  milestoneDone(m) {
+    return m.meta?.done === true;
+  }
+  /** 任务都勾完了、但还没标完成：前端拿这个来提醒一句 */
+  milestoneTasksAllDone(m) {
+    return m.tasks.length > 0 && m.tasks.every((t2) => t2.done);
+  }
+  /**
+   * 显式标完成 / 退回进行中。两个方向都落成**显式字段**：
+   *  完成   → `[ms:: 🌕] [ms-done:: 日期]`
+   *  进行中 → `[ms:: 🌙]`（只有 🌙 才盖得住"任务全勾完"这个派生结论）
+   */
+  async setMilestoneDone(project, name, done) {
+    const file = await this.fileByPath(`${this.settings.tasksFolder}/${project}.md`);
+    if (!file) return false;
+    const today = todayISO();
+    await this.app.vault.process(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const head = lines.findIndex((l) => new RegExp(`^##\\s+${esc}\\s*$`).test(l));
+      if (head < 0) return data;
+      let end = lines.length;
+      for (let i = head + 1; i < lines.length; i++) if (/^##\s/.test(lines[i])) {
+        end = i;
+        break;
+      }
+      const metaIdx = lines.findIndex((l, i) => i > head && i < end && /\[ms::|\[ms-done::/.test(l));
+      if (done) {
+        const line = `[ms:: \u{1F315}] [ms-done:: ${today}]`;
+        if (metaIdx >= 0) {
+          const keep = lines[metaIdx].replace(/\[ms::\s*[^\]]*\]/g, "").replace(/\[ms-done::\s*[^\]]*\]/g, "").trim();
+          lines[metaIdx] = keep ? `${keep} ${line}` : line;
+        } else {
+          lines.splice(head + 1, 0, line);
+        }
+      } else {
+        const keep = metaIdx >= 0 ? lines[metaIdx].replace(/\[ms::\s*[^\]]*\]/g, "").replace(/\[ms-done::\s*[^\]]*\]/g, "").trim() : "";
+        const line = keep ? `${keep} [ms:: \u{1F319}]` : "[ms:: \u{1F319}]";
+        if (metaIdx >= 0) lines[metaIdx] = line;
+        else lines.splice(head + 1, 0, line);
+      }
+      return lines.join("\n");
+    });
+    await this.appendEvent({ kind: done ? "ms.done" : "ms.reopen", project, milestone: name });
+    return true;
   }
   monthTasks(ref = /* @__PURE__ */ new Date()) {
     const { start, end } = monthBounds(ref);
@@ -2052,6 +2905,42 @@ var EN = {
   "\u53D1\u5E03": "Publish",
   "\u786E\u5B9A": "OK",
   "\u672A\u77E5\u9519\u8BEF": "Unknown error",
+  "\u6709 {n} \u6761\u662F\u90A3\u5929\u5230\u671F\u3001\u4E4B\u540E\u624D\u52FE\u6389\u7684\uFF08\u884C\u91CC\u5199\u4E86\u5B9E\u9645\u5B8C\u6210\u65E5\u671F\uFF09\u3002": "{n} rows were due that day but ticked later (the real completion date is shown).",
+  "\u9971\u548C\u4EBA\u5458": "People at capacity",
+  "\u7A7A\u95F2\u4EBA\u5458": "People with room",
+  "\u6309\u622A\u6B62\u65E5\u5F52\u5165": "filed by due date",
+  "\u5E26\u300C\u6309\u622A\u6B62\u65E5\u5F52\u5165\u300D\u7684\u51E0\u6761\uFF1A\u5B8C\u6210\u65F6\u95F4\u4ECE 0.9.0 \u624D\u5F00\u59CB\u8BB0\uFF0C\u65E9\u4E8E\u5B83\u7684\u6309\u622A\u6B62\u65E5\u7B97\u3002": "Rows marked \u201Cfiled by due date\u201D come from tasks completed before 0.9.0, when completion dates weren't recorded yet.",
+  "\u670D\u52A1\u7AEF\u90A3\u6761\u8FD8\u6CA1\u5220\u6389\uFF08\u670D\u52A1\u8FDE\u4E0D\u4E0A\uFF09\uFF1A\u8BA2\u9605\u8FC7\u7684\u4EBA\u6682\u65F6\u8FD8\u80FD\u62C9\u5230\u65E7\u5185\u5BB9\uFF0C\u7B49\u8FDE\u4E0A\u540E\u518D\u70B9\u4E00\u6B21\u300C\u53D6\u6D88\u53D1\u5E03\u300D\u5373\u53EF": "The copy on the server is still there (couldn't reach it): subscribers can still pull the old content. Press \u201CUnpublish\u201D once more when it's reachable.",
+  "\u5F00\u5C55\u4E2D {a} \xB7 \u5DF2\u5B8C\u6210 {b}": "{a} in progress \xB7 {b} done",
+  "{n} \u6761\u4EFB\u52A1\u62C6\u4E86\u5B50\u9879": "{n} tasks have sub-items",
+  "\u8FD1\u671F\u5B8C\u6210\uFF087 \u5929\uFF09": "Done recently (7 days)",
+  "\u6700\u8FD1\u4E00\u6761\uFF1A{t}": "Latest: {t}",
+  "\u8FD9 7 \u5929\u8FD8\u6CA1\u6709\u5B8C\u6210\u7684": "Nothing finished in these 7 days",
+  "\u5220\u9664\u6D88\u606F\u6E90": "Delete feed",
+  "\u5220\u6389\u8FD9\u4E2A\u6E90\uFF08\u8FDB\u56DE\u6536\u7AD9\uFF0C\u53EF\u6062\u590D\uFF09\uFF1B\u91CC\u9762\u7684\u6D88\u606F\u4E00\u8D77\u8D70": "Delete this feed (goes to the trash, recoverable); its messages go with it",
+  "\u300C{n}\u300D\u91CC\u7684 {c} \u6761\u6D88\u606F\u4F1A\u4E00\u8D77\u8FDB\u56DE\u6536\u7AD9\uFF08\u53EF\u6062\u590D\uFF09\u3002": "The {c} messages in \u201C{n}\u201D go to the trash too (recoverable).",
+  "\u53D1\u5E03\u8FC7\u7684\u6E90\u8981\u5148\u300C\u53D6\u6D88\u53D1\u5E03\u300D\uFF0C\u56DE\u5230\u4E2A\u4EBA\u540E\u624D\u80FD\u5220": "Unpublish it first \u2014 once it's back in Personal you can delete it",
+  "\u8BA2\u9605\u6765\u7684\u6E90\u8BF7\u7528\u300C\u53D6\u6D88\u8BA2\u9605\u300D": "For a subscribed feed use \u201CUnsubscribe\u201D",
+  "\u5DF2\u5220\u9664\u6D88\u606F\u6E90\u300C{n}\u300D\uFF08\u5728\u56DE\u6536\u7AD9\u91CC\uFF09": "Feed \u201C{n}\u201D deleted (it's in the trash)",
+  "\u65B0\u5EFA\u4EBA\u5458": "New person",
+  "\u59D3\u540D": "Name",
+  "\u59D3\u540D\uFF08\u4F1A\u5EFA\u4E00\u4E2A crew/<\u59D3\u540D>.md\uFF09": "Name (creates crew/<name>.md)",
+  "\u7B97\u6CD5\u5DE5\u7A0B\u5E08\uFF08\u53EF\u7559\u7A7A\uFF09": "Algorithm engineer (optional)",
+  "\u4EA7\u80FD\u3001\u5728\u5C97\u5929\u6570\u3001\u6280\u80FD\u5728\u751F\u6210\u7684\u6863\u6848\u6587\u4EF6\u91CC\u6539\uFF08\u4EBA\u5458\u9875\u53EF\u6253\u5F00\uFF09\u3002": "Capacity, days and skills are edited in the generated file (open it from the people tab).",
+  "\u5148\u5199\u540D\u5B57": "Type a name first",
+  "\u300C{n}\u300D\u5DF2\u7ECF\u6709\u6863\u6848\u4E86": "\u201C{n}\u201D already has a profile",
+  "\u6CA1\u6709\u300C{n}\u300D\u8FD9\u4E2A\u4EBA\uFF0C\u70B9\u4E0B\u9762\u7684\u300C\uFF0B \u65B0\u5EFA\u4EBA\u5458\u300D\u5EFA\u4E00\u4E2A": "No one named \u201C{n}\u201D \u2014 use \u201C+ New person\u201D below to add them",
+  "\u65B0\u5EFA\u6D88\u606F\u6E90": "New feed",
+  "\u6E90\u540D\u79F0\uFF08\u4F1A\u5EFA\u4E00\u4E2A feeds/<\u540D\u5B57>.md\uFF0C\u53EA\u6709\u81EA\u5DF1\u770B\uFF09": "Feed name (creates feeds/<name>.md, private to you)",
+  "\u6CA1\u5EFA\u6210\uFF1A\u8FD9\u4E2A\u540D\u5B57\u7684\u6E90\u5DF2\u7ECF\u6709\u4E86": "Not created: a feed with that name already exists",
+  "\u5DF2\u65B0\u5EFA\u6D88\u606F\u6E90\uFF1A{n}": "Feed created: {n}",
+  "\u641C\u540D\u5B57\u6216\u5C97\u4F4D\uFF0C\u6CA1\u6709\u5C31\u56DE\u8F66\u65B0\u5EFA": "Search by name or role \u2014 press Enter to create",
+  "\uFF0B \u65B0\u5EFA\u4EBA\u5458": "+ New person",
+  "\u5DF2\u65B0\u5EFA\u4EBA\u5458\u300C{n}\u300D\uFF08\u5C97\u4F4D/\u4EA7\u80FD\u53EF\u4EE5\u5728\u4EBA\u5458\u9875\u518D\u6539\uFF09": "Added \u201C{n}\u201D (edit role/capacity on the people tab)",
+  "\u300C{n}\u300D\u5DF2\u7ECF\u6709\u6863\u6848\u4E86\uFF0C\u76F4\u63A5\u9009\u5B83\u5C31\u884C": "\u201C{n}\u201D already exists \u2014 just pick it",
+  "\u5148\u5728\u641C\u7D22\u6846\u91CC\u6253\u4E0A\u540D\u5B57\uFF0C\u518D\u6309\u56DE\u8F66\u5C31\u80FD\u65B0\u5EFA": "Type a name in the search box, then press Enter to create",
+  "\u53F3\u4FA7\u680F\u5F00\u4E0D\u51FA\u6765\uFF0C\u6982\u89C8\u9762\u677F\u5148\u5F00\u5728\u4E3B\u533A\u4E86": "The right sidebar wouldn't open \u2014 the overview panel is in the main area for now",
+  "\u6982\u89C8\u9762\u677F\u6CA1\u6253\u5F00\uFF1A\u8FD9\u4E2A\u7A97\u53E3\u53EF\u80FD\u4E0D\u652F\u6301\u5206\u5C4F": "Panel didn't open \u2014 this window may not support splits",
   "\u641C\u7D22\uFF1A{q} \u2715": "Search: {q} \u2715",
   "\u6E05\u6389\u641C\u7D22\u8BCD": "Clear the search",
   "TLT \u6982\u89C8": "TLT overview",
@@ -2075,7 +2964,8 @@ var EN = {
   "\u4ECA\u5929\u8BA1\u5212\u505A": "Planned for today",
   "\u4ECA\u65E5\u5DF2\u5B8C\u6210": "Done today",
   "\u4ECA\u5929\u5230\u671F": "due today",
-  "\u8FD9\u5929\u6CA1\u6709\u5F85\u529E\uFF0C\u4E5F\u6CA1\u6709\u5B8C\u6210\u7684\u8BB0\u5F55": "Nothing due and nothing finished on this day",
+  "\u8FD9\u5929\u6CA1\u6709\u5F85\u529E\uFF0C\u4E5F\u6CA1\u6709\u8BB0\u5F55": "Nothing to do and no records on this day",
+  "\u65E5\u7A0B\u8BB0\u5F55": "Schedule records",
   "{m} \u4E2A\u91CC\u7A0B\u7891 \xB7 {n} \u6761\u4EFB\u52A1 \xB7 \u5B8C\u6210 {p}%": "{m} milestones \xB7 {n} tasks \xB7 {p}% done",
   "\u8FD9\u4E2A\u9879\u76EE\u662F\u505A\u4EC0\u4E48\u7684\u3001\u4EA4\u4ED8\u4EC0\u4E48\u3001\u6709\u8C01\u5728\u53C2\u4E0E\u2026\uFF08\u5B58\u8FDB\u9879\u76EE\u6587\u4EF6\u7684 frontmatter\uFF1Adesc\uFF09": "What this project is for, what it delivers, who is on it\u2026 (stored as `desc` in the project file's frontmatter)",
   "\u9879\u76EE\u4FE1\u606F": "Project info",
@@ -2094,6 +2984,171 @@ var EN = {
   "\u6309\u521B\u5EFA\u65F6\u95F4": "By created",
   "\u6309\u622A\u6B62\u65F6\u95F4": "By due",
   "\u53CD\u5411\u6392\u5217": "Reverse",
+  "\u5907\u6CE8\uFF08\u53EF\u7559\u7A7A\uFF1B\u6309\u5929\u6761\u76EE\u5199\u6210 `\u65E5\u671F\uFF1A\u5185\u5BB9`\uFF09": "Note (optional; per-day entries are written as `date: text`)",
+  "\u8FD8\u6CA1\u5199\u5185\u5BB9\uFF0C\u70B9\u300C\u7F16\u8F91\u300D\u5199\u70B9\u4EC0\u4E48": "Nothing yet \u2014 click Edit to write",
+  "\uFF08\u7A7A\uFF09": "(empty)",
+  "\u9884\u89C8": "Preview",
+  "\u8FD8\u6CA1\u8BB0\u4F4F\u53D1\u5E03\u670D\u52A1\u5730\u5740\uFF1A\u5728\u300C\u53D1\u5E03\u6D88\u606F\u6E90\u2026\u300D\u91CC\u586B\u4E00\u6B21\uFF08\u6216\u5148\u624B\u52A8\u63A8\u4E00\u6B21\uFF09\uFF0C\u5730\u5740\u5C31\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002": "No publish address remembered yet \u2014 enter it once in the Publish dialog (or push once manually) and the URL will show up here.",
+  "\u65F6\u95F4 \u2191": "Time \u2191",
+  "\u65F6\u95F4 \u2193": "Time \u2193",
+  "{n} \u4E2A\u6E90\u8FD8\u6CA1\u8BB0\u4F4F\u53D1\u5E03\u5730\u5740\uFF1A\u5728\u53F3\u680F\u624B\u52A8\u63A8\u4E00\u6B21\u5C31\u4F1A\u8BB0\u4F4F": "{n} feed(s) have no publish address yet \u2014 push once from the right panel and it will be remembered",
+  "\u8FDE\u4E0D\u4E0A": "unreachable",
+  "\u6B63\u5E38": "OK",
+  "\u53D1\u5E03\u670D\u52A1 {u}\uFF1A{s}": "Publish service {u}: {s}",
+  "\u8FD8\u6CA1\u6709\u53D1\u5E03\u8FC7\uFF1A\u5730\u5740\u5728\u300C\u53D1\u5E03\u6D88\u606F\u6E90\u2026\u300D\u5F39\u7A97\u91CC\u586B\u4E00\u6B21\u5C31\u8BB0\u4F4F\u4E86": "Nothing published yet \u2014 the address is remembered once you enter it in the Publish dialog",
+  "\u53D1\u5E03\u5230": "Published to",
+  "\u586B\u4E00\u4E0B\u53D1\u5E03\u670D\u52A1\u5730\u5740\uFF08\u4F8B\u5982 http://192.168.1.10:8787\uFF09": "Enter the publish service address (e.g. http://192.168.1.10:8787)",
+  "http://192.168.1.10:8787\uFF08\u586B\u4E00\u6B21\u5C31\u8BB0\u4F4F\uFF09": "http://192.168.1.10:8787 (remembered after the first time)",
+  "\u53D1\u5E03\u670D\u52A1": "Publish service",
+  "\u8BA2\u9605\u5730\u5740\uFF08\u5BF9\u65B9\u7ED9\u7684\u5B8C\u6574\u5730\u5740\uFF0C\u4F8B\u5982 http://192.168.1.10:8787/feed?id=\u2026\uFF09": "Subscription URL (the full address you were given, e.g. http://192.168.1.10:8787/feed?id=\u2026)",
+  "\u540C\u6B65\u5931\u8D25\uFF08\u670D\u52A1\u8FDE\u4E0D\u4E0A\uFF1F\uFF09\uFF1A{e}": "Sync failed (service unreachable?): {e}",
+  "\u5DF2\u540C\u6B65\u300C{n}\u300D\uFF1A\u65B0\u589E {a} \xB7 \u66F4\u65B0 {b}": "Synced \u201C{n}\u201D: +{a} new \xB7 {b} updated",
+  "\u540C\u6B65\u4E2D\u2026": "Syncing\u2026",
+  "\u7ACB\u5373\u540C\u6B65": "Sync now",
+  "\u5DF2\u5199\u8FDB {d} \u7684\u5907\u6CE8": "Saved the note for {d}",
+  "\u5DF2\u6E05\u7A7A {d} \u7684\u5907\u6CE8": "Cleared the note for {d}",
+  "\u6E05\u7A7A\u8FD9\u5929": "Clear this day",
+  "\u4ECA\u5929\u8981\u5E26\u4EC0\u4E48 / \u627E\u8C01 / \u6CE8\u610F\u4EC0\u4E48\u2026": "What to bring / who to meet / what to watch out for\u2026",
+  "\u8BB0\u5728\u8FD9\u4E00\u5929\u540D\u4E0B\uFF1A\u652F\u6301 [[\u53CC\u94FE]] \u4E0E markdown\uFF0C\u53EF\u5199\u591A\u884C\u3002\u6E05\u7A7A\uFF1D\u5220\u6389\u8FD9\u4E00\u5929\u7684\u5907\u6CE8\u3002": "Saved under this day: [[links]] and markdown work, multi-line is fine. Clearing it removes this day's note.",
+  "\u5907\u6CE8 \xB7 {d}": "Note \xB7 {d}",
+  "\u5907\u6CE8\uFF08\u53EF\u7559\u7A7A\uFF0C\u652F\u6301 [[\u53CC\u94FE]] \u4E0E markdown\uFF1B\u6309\u5929\u6761\u76EE\u5199\u6210 `\u65E5\u671F\uFF1A\u5185\u5BB9`\uFF09": "Note (optional; [[links]] and markdown supported; per-day entries are written as `date: text`)",
+  "\u4ECA\u5929\u7684\u5907\u6CE8": "Today's note",
+  "\u5199\u5907\u6CE8\u2026": "Write a note\u2026",
+  "\u5F00\u5C55\u4E2D\u7684\uFF08\u8DE8\u5929\u4EFB\u52A1\u6BCF\u5929\u90FD\u7B97\uFF09": "In progress (multiday ones every day)",
+  "\u8DE8\u5929\u4EFB\u52A1\u6BCF\u5929\u90FD\u7B97": "Multi-day tasks every day",
+  "\u4ECA\u5929\u622A\u6B62\u7684\uFF08\u9ED8\u8BA4\uFF09": "Due today (default)",
+  "\u53EA\u6309\u622A\u6B62\u65E5\uFF08\u9ED8\u8BA4\uFF09": "Due date only (default)",
+  "\u65E5\u89C6\u56FE\u53F3\u4FA7\u90A3\u4E2A\u6E05\u5355\u7684\u53E3\u5F84\u3002\u9ED8\u8BA4\u53EA\u770B\u622A\u6B62\u65E5\uFF1B\u6362\u6210\u300C\u8DE8\u5929\u4EFB\u52A1\u6BCF\u5929\u51FA\u73B0\u300D\u540E\uFF0C\u{1F6EB} \u5F00\u59CB\u65E5\u5230 \u{1F4C5} \u622A\u6B62\u65E5\u4E4B\u95F4\u7684\u6BCF\u4E00\u5929\u90FD\u4F1A\u5217\u51FA\u5B83\u3002": "How the list on the right of the day view is built. Default: due date only. With multi-day tasks, a task shows on every day between its \u{1F6EB} start and \u{1F4C5} due.",
+  "\u300C\u70B9\u4E00\u4E0B\u6392\u8FDB\u65F6\u95F4\u8868\u300D\u5217\u54EA\u4E9B\u4EFB\u52A1": 'Which tasks the "click to schedule" list offers',
+  "\u53EA\u5F71\u54CD\u65E5\u5386\u65E5\u7A0B\u600E\u4E48\u663E\u793A\uFF0C\u548C\u4E0A\u9762\u7684\u7EDF\u8BA1\u53E3\u5F84\uFF08\u5360\u6BD4\u5468\u671F\u3001\u9971\u548C\u5EA6\uFF09\u4E0D\u662F\u4E00\u56DE\u4E8B\u3002": "Only affects how the calendar shows things; it has nothing to do with the workload period / saturation settings below.",
+  "\u65E5\u5386\u65E5\u89C6\u56FE\u53F3\u4FA7\u90A3\u4E2A\u6E05\u5355\uFF08\u6807\u9898\u300C\u8FD9\u5929\u8981\u505A\u7684\u300D\uFF09\u7684\u53E3\u5F84\u3002\u300C\u4ECA\u5929\u622A\u6B62\u7684\u300D= \u53EA\u5217 \u{1F4C5} \u662F\u8FD9\u5929\u3001\u8FD8\u6CA1\u6392\u65F6\u95F4\u7684\uFF1B\u300C\u5F00\u5C55\u4E2D\u7684\u300D= \u53E6\u5916\u628A \u{1F6EB} \u5F00\u59CB\u65E5\u5230 \u{1F4C5} \u622A\u6B62\u65E5\u4E4B\u95F4\u7684\u8DE8\u5929\u4EFB\u52A1\uFF0C\u5728\u533A\u95F4\u5185\u6BCF\u4E00\u5929\u90FD\u5217\u51FA\u6765\u3002": `Scope of the list on the right of the day view (titled "Things for this day"). "Due today" = only tasks whose \u{1F4C5} is this day and that aren't scheduled yet; "In progress" = also list multiday tasks (\u{1F6EB} start \u2192 \u{1F4C5} due) on every day in between.`,
+  "\u300C\u8FD9\u5929\u8981\u505A\u7684\u300D\u600E\u4E48\u6536\u4EFB\u52A1": "How the day view gathers tasks",
+  "\u7EB5\u8F74\uFF1D\u9879\u76EE\uFF0C\u6A2A\u8F74\uFF1D\u5929\uFF1B\u5B9E\u7EBF\u957F\u6761\uFF1D\u8DE8\u5929\u4EFB\u52A1\uFF08\u{1F6EB} \u5F00\u59CB\u65E5 \u2192 \u{1F4C5} \u622A\u6B62\u65E5\uFF09\uFF0C\u5706\u70B9\uFF1D\u53EA\u5199\u4E86\u622A\u6B62\u65E5\u7684\u4EFB\u52A1\uFF1B\u70B9\u4E00\u4E0B\u5F00\u4EFB\u52A1\u8BE6\u60C5\u3002\u7A97\u53E3\uFF1D\u4ECA\u5929\u524D\u540E {a} \u5929\u3002": "Y axis = project, X axis = days; a solid bar = a multi-day task (\u{1F6EB} start \u2192 \u{1F4C5} due), a dot = due-only task; click to open the task. Window = {a} days around today.",
+  "\u56DE\u8F66\u4FDD\u5B58\uFF0CEsc \u53D6\u6D88": "Enter to save, Esc to cancel",
+  "\u5199\u4E2A \u{1F6EB} \u5F00\u59CB\u65E5\u5C31\u753B\u6210\u8DE8\u5929\u7684\u6761": "add a \u{1F6EB} start date to draw it as a span",
+  "\u53EA\u6709\u622A\u6B62\u65E5": "due date only",
+  "\u70B9\u4E00\u4E0B\u6539\u6587\u5B57": "Click to edit",
+  "\u7EB5\u8F74\uFF1D\u9879\u76EE\uFF0C\u6A2A\u8F74\uFF1D\u5929\uFF08\u4E00\u5929\u4E00\u683C\uFF0C\u6700\u591A\u770B {a} \u5929\uFF09\uFF1B\u70B9\u4E00\u6761\u5F00\u4EFB\u52A1\u8BE6\u60C5\u3002": "Y axis = project, X axis = days (one cell per day, up to {a} days); click a bar to open the task.",
+  "\u8FD8\u6CA1\u6709\u5E26\u65E5\u671F\u7684\u4EFB\u52A1\uFF1A\u7ED9\u4EFB\u52A1\u5199\u4E0A \u{1F6EB}\uFF08\u5F00\u59CB\uFF09/ \u{1F4C5}\uFF08\u622A\u6B62\uFF09\u5C31\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002": "No tasks with dates yet \u2014 add \u{1F6EB} (start) / \u{1F4C5} (due) and they show up here.",
+  "\u65E0\u622A\u6B62": "no due",
+  "\u672A\u5F52\u9879\u76EE": "No project",
+  "\u6CF3\u9053": "Swimlanes",
+  "{a} \u903E\u671F / {b} \u8981\u505A / {c} \u5DF2\u5B8C\u6210 / {d} \u672A\u5206\u914D\u91CC\u7A0B\u7891 / {e} \u5F85\u6392\u671F": "{a} overdue / {b} to do / {c} done / {d} no milestone / {e} unscheduled",
+  "{a} \u903E\u671F / {b} \u8FDB\u884C\u4E2D": "{a} overdue / {b} in progress",
+  "\u6253\u5F00\u6D88\u606F": "Open messages",
+  "\u6253\u5F00\u9879\u76EE\u4E0E\u5217\u8868": "Open projects & lists",
+  "\u9879\u76EE\u4E0E\u5217\u8868": "Projects & lists",
+  "{l} \xB7 {a} \u903E\u671F / {b} \u8FDB\u884C\u4E2D": "{l} \xB7 {a} overdue / {b} in progress",
+  "\u8FD8\u6709 {n} \u6761\uFF0C\u518D\u6253\u51E0\u4E2A\u5B57\u7F29\u5C0F\u8303\u56F4": "{n} more \u2014 type a bit more to narrow it down",
+  "\u6CA1\u6709\u5339\u914D\u7684\u65E5\u7A0B": "No matching schedule",
+  "\u5F52\u5C5E": "Ownership",
+  "\u672C\u6708\u5230\u671F": "Due this month",
+  "\u8FD8\u6CA1\u6709\u5F52\u5C5E\u7684\u4EFB\u52A1\uFF08\u6CA1\u5199 [scope::]\uFF0C\u65E7\u4EFB\u52A1\u89C1 tools/backfill-scope.mjs\uFF09": "Tasks with no ownership yet (no [scope::] field; old data: tools/backfill-scope.mjs)",
+  "\u53EA\u770B\u663E\u5F0F\u5199\u4E86 [scope:: \u4E2A\u4EBA] \u7684\u4EFB\u52A1": "Only tasks explicitly marked as personal through the [scope::] field",
+  "\u53EA\u770B\u663E\u5F0F\u5199\u4E86 [scope:: \u5DE5\u4F5C] \u7684\u4EFB\u52A1": "Only tasks explicitly marked as work through the [scope::] field",
+  "\u672A\u6807\u6CE8": "Unassigned",
+  "{l} \xB7 {a} \u903E\u671F / {b} \u8981\u505A / {c} \u5DF2\u5B8C\u6210 / {d} \u672A\u5206\u914D\u91CC\u7A0B\u7891 / {e} \u5F85\u6392\u671F": "{l} \xB7 {a} overdue / {b} to do / {c} done / {d} no milestone / {e} unscheduled",
+  "\u53EA\u770B\u6807\u4E86 [scope:: \u4E2A\u4EBA] \u7684\u4EFB\u52A1": "Only tasks marked with the [scope:: personal] field",
+  "\u6CA1\u6807 [scope:: \u4E2A\u4EBA] \u7684\u90FD\u7B97\u5DE5\u4F5C\u2014\u2014\u5E93\u91CC\u5927\u90E8\u5206\u4EFB\u52A1\u90FD\u662F\u8FD9\u4E00\u7C7B\uFF0C\u6240\u4EE5\u7B5B\u5B8C\u770B\u7740\u53D8\u5316\u4E0D\u5927": "Anything without a [scope:: personal] field counts as work \u2014 most tasks fall here, so the filtered list barely changes",
+  "\u672A\u5206\u914D\u91CC\u7A0B\u7891": "No milestone",
+  "\u7F16\u8F91\u91CC\u7A0B\u7891": "Edit milestone",
+  "\u7F16\u8F91\u91CC\u7A0B\u7891\u2026": "Edit milestone\u2026",
+  "\u6CA1\u6539\u6210\uFF1A\u540C\u540D\u5DF2\u5B58\u5728\uFF0C\u6216\u539F\u6765\u7684\u5C0F\u8282\u5DF2\u4E0D\u5728": "Not renamed: the name already exists, or the section is gone",
+  "\u540D\u5B57\u4E0D\u80FD\u662F\u7A7A\u7684": "Name cannot be empty",
+  "\u5DF2\u5220\u9664\u91CC\u7A0B\u7891\uFF0C{c} \u6761\u4EFB\u52A1\u5DF2\u53D8\u6210\u300C\u4E0D\u5F52\u91CC\u7A0B\u7891\u300D": "Milestone deleted; {c} task(s) are now \u201Cno milestone\u201D",
+  "\u6CA1\u5220\u6210\uFF1A\u6CA1\u627E\u5230\u8FD9\u4E2A\u91CC\u7A0B\u7891\u6240\u5728\u7684\u5C0F\u8282": "Not deleted: could not find that milestone's section",
+  "\u53EA\u5220\u300C{n}\u300D\u8FD9\u4E00\u8282\uFF1B\u91CC\u9762\u7684 {c} \u6761\u4EFB\u52A1\u4E00\u4E2A\u90FD\u4E0D\u4F1A\u5220\uFF0C\n\u5B83\u4EEC\u4F1A\u53D8\u6210\u300C\u4E0D\u5F52\u91CC\u7A0B\u7891\u300D\uFF08\u7559\u5728\u540C\u4E00\u4E2A\u9879\u76EE\u6587\u4EF6\u91CC\uFF09\u3002": "Only the \u201C{n}\u201D section is removed; none of its {c} task(s) are deleted \u2014\nthey become \u201Cno milestone\u201D (kept in the same project file).",
+  "\u5220\u9664\u91CC\u7A0B\u7891\uFF1A{n}": "Delete milestone: {n}",
+  "\u5220\u9664\u91CC\u7A0B\u7891": "Delete milestone",
+  "{p} \xB7 {a}/{b} \u6761\u4EFB\u52A1\u5B8C\u6210": "{p} \xB7 {a}/{b} tasks done",
+  "\u53EF\u6807\u5B8C\u6210": "Ready to mark done",
+  "\u5DF2\u6807\u4E3A\u5B8C\u6210\uFF1A{n}\uFF08\u91CC\u9762\u8FD8\u6709 {m} \u6761\u4EFB\u52A1\u6CA1\u52FE\u5B8C\uFF0C\u53EA\u662F\u63D0\u9192\uFF0C\u4E0D\u6539\u5B83\u4EEC\uFF09": "Marked as done: {n} ({m} task(s) inside are still unchecked \u2014 a reminder only, nothing changed for them)",
+  "\u6CA1\u6539\u6210\u529F\uFF1A\u6CA1\u627E\u5230\u8FD9\u4E2A\u91CC\u7A0B\u7891\u6240\u5728\u7684\u5C0F\u8282": "Nothing changed: could not find the section for this milestone",
+  "\u8FD9\u6761\u662F\u624B\u52A8\u6807\u7684\u5B8C\u6210\uFF0C\u91CC\u9762\u8FD8\u6709 {n} \u6761\u4EFB\u52A1\u6CA1\u52FE\u5B8C": "This was marked done by hand, but {n} task(s) inside are still unchecked",
+  "\u5DF2\u6807\u4E3A\u5B8C\u6210\uFF1A{n}": "Marked as done: {n}",
+  "\u5DF2\u9000\u56DE\u8FDB\u884C\u4E2D\uFF1A{n}": "Back to in progress: {n}",
+  "\u6807\u8BB0\u4E3A\u8FDB\u884C\u4E2D": "Mark as in progress",
+  "\u6807\u4E3A\u5DF2\u5B8C\u6210": "Mark as done",
+  "\uFF0B \u65B0\u5EFA\u91CC\u7A0B\u7891": "+ Milestone",
+  "\u5220\u9664\u6CA1\u6210\u529F\uFF0C\u770B\u770B\u63A7\u5236\u53F0\u91CC\u7684\u62A5\u9519": "Delete failed \u2014 check the console for the error",
+  "\u5468\u65E5": "Sunday",
+  "\u5468\u4E00": "Monday",
+  "\u65E5\u5386\u7684\u5468 / \u6708 / \u5E74\u89C6\u56FE\u4EE5\u6B64\u4E3A\u51C6\uFF08\u9ED8\u8BA4\u5468\u4E00\uFF09\u3002": "Used by the calendar's week / month / year views (Monday by default).",
+  "\u6BCF\u5468\u4ECE\u54EA\u5929\u5F00\u59CB": "Week starts on",
+  "\u8BB0\u5F55\u5DF2\u632A\u5230 {d}": "Entry moved to {d}",
+  "\u5DF2\u632A\u5230 {d} {a}\u2013{b}": "Moved to {d} {a}\u2013{b}",
+  "5 \u6761\u4EE5\u4E0A": "5+",
+  "3\u20134 \u6761": "3\u20134",
+  "1\u20132 \u6761": "1\u20132",
+  "\u6DE1\uFF1D\u6CA1\u6709\u65E5\u7A0B\uFF0C\u8D8A\u6DF1\u8D8A\u5FD9\uFF1A": "Faint = free, darker = busier:",
+  "+{n} \u4E2A": "+{n} more",
+  "\u5168\u5929": "all day",
+  "\u6CA1\u6709\u65E5\u7A0B": "no events",
+  "{n} \u6761\u65E5\u7A0B": "{n} events",
+  "\u5230 {m} \u6708 {d} \u65E5\uFF08\u7B2C {w} \u5468\uFF09": "to {m}/{d} (week {w})",
+  "\u5E74": "Year",
+  "\u6708": "Month",
+  "\u5468": "Week",
+  "\u6CA1\u6392\u8FDB\u65F6\u95F4\u8868": "not scheduled",
+  "\u6392\u671F": "Scheduled",
+  "\u8865\u6539": "Fix date",
+  "\u5DF2\u5220\u9664\uFF08\u4E0B\u6B21\u63A8\u9001\u65F6\u540C\u6B65\uFF09": "Deleted (will sync on the next push)",
+  "\u5DF2\u5220\u9664\uFF0C\u5E76\u5DF2\u63A8\u9001\u5230\u53D1\u5E03\u670D\u52A1": "Deleted, and pushed to the publish service",
+  "\u6CA1\u627E\u5230\u8FD9\u6761\u6D88\u606F\uFF0C\u6587\u4EF6\u53EF\u80FD\u521A\u88AB\u6539\u8FC7": "That message could not be found \u2014 the file may have just changed",
+  "\u53EA\u5220\u672C\u5730\u6587\u4EF6\u91CC\u7684\u8FD9\u4E00\u6761\uFF08\u542B\u5B83\u7684\u6B63\u6587\uFF09\u3002": "Removes just this entry (and its body) from the local file.",
+  "\u5220\u5B8C\u4F1A\u628A\u8FD9\u4EFD\u6700\u65B0\u6E05\u5355\u63A8\u9001\u5230\u53D1\u5E03\u670D\u52A1\uFF0C\u8BA2\u9605\u8005\u4E0B\u6B21\u540C\u6B65\u5C31\u770B\u4E0D\u5230\u5B83\u4E86\u3002": "After deleting, the updated list is pushed to the publish service \u2014 subscribers will stop seeing it on their next sync.",
+  "\u5220\u9664\u8FD9\u6761\u6D88\u606F": "Delete this message",
+  "\u5168\u90E8\u4EFB\u52A1\u7684\u5B8C\u6210\u60C5\u51B5": "Completion across all tasks",
+  "\u5F53\u524D\u9879\u76EE\u7684\u5B8C\u6210\u60C5\u51B5\uFF08\u70B9\u4FA7\u680F\u9876\u90E8\u7684\u9879\u76EE\u540D\u56DE\u5230\u5168\u90E8\uFF09": "Completion of the selected project (click the project name on top to go back to all)",
+  "\u5B8C\u6210\u65F6\u95F4\u5DF2\u6539\u4E3A {d}": "Completion date set to {d}",
+  "\u5B8C\u6210\u65F6\u95F4\u4E0D\u80FD\u586B\u5230\u672A\u6765": "Completion date cannot be in the future",
+  "\u5148\u9009\u4E00\u4E2A\u65E5\u671F": "Pick a date first",
+  "\u786E\u8BA4\u4FEE\u6539": "Confirm change",
+  "\u60F3\u64A4\u9500\u8FD9\u6B21\u4FEE\u6539\uFF1F\u70B9\u300C\u53D6\u6D88\u300D\u5C31\u884C\uFF0C\u6587\u4EF6\u4E0D\u4F1A\u52A8\u3002": "Changed your mind? Cancel \u2014 the file stays untouched.",
+  "\u539F\u6765\u8BB0\u7684\u662F {d}\uFF1B\u8FD9\u91CC\u6539\u7684\u662F\u300C\u5B8C\u6210\u65F6\u95F4\u300D\uFF0C\u4EFB\u52A1\u7684\u5B8C\u6210\u72B6\u6001\u4E0D\u52A8\u3002": "Currently recorded as {d}; this only changes the completion date, not the done state.",
+  "\u6539\u5B8C\u6210\u65F6\u95F4": "Fix completion date",
+  "\u8865\u6539\u5B8C\u6210\u65F6\u95F4\uFF08\u5FD8\u4E86\u6309\u65F6\u52FE\u9009\u65F6\u7528\uFF09": "Fix the completion date (for when you ticked late)",
+  "\u52FE\u9009\u6CA1\u5199\u8FDB\u53BB\uFF0C\u770B\u770B\u63A7\u5236\u53F0\u91CC\u7684\u62A5\u9519": "The tick was not written \u2014 check the console for the error",
+  "\u6CA1\u627E\u5230\u8FD9\u6761\u4EFB\u52A1\uFF08\u6587\u4EF6\u53EF\u80FD\u521A\u88AB\u6539\u8FC7\uFF09\uFF0C\u91CD\u5F00\u8FD9\u7BC7\u7B14\u8BB0\u518D\u8BD5\u4E00\u6B21": "That task line could not be found (the file may have just changed) \u2014 reopen this note and try again",
+  "\u767E\u5206\u6BD4\uFF1D{w}\u5185\u672A\u5B8C\u6210\u4EFB\u52A1\u7684\u4EBA\u5929 \xF7 \u8BE5\u6708\u53EF\u7528\u4EBA\u5929\u3002\u4EFB\u52A1\u8981\u540C\u65F6\u6EE1\u8DB3\uFF1A\u6D3E\u7ED9\u4E86\u8FD9\u4E2A\u4EBA\u3001\u6709\u622A\u6B62\u65E5\uFF08\u843D\u5728{w}\uFF09\u3001\u586B\u4E86\u5DE5\u4F5C\u91CF\uFF1B\u7F3A\u54EA\u6837\u5361\u7247\u4E0A\u4F1A\u5199\u51FA\u6765\u3002": "Percent = effort of open tasks inside {w} \xF7 that month's available days. A task counts only if assigned to this person, due inside {w}, and effort-filled; whatever is missing is listed on the card.",
+  "\u53E3\u5F84\u300C\u5168\u90E8\u300D\uFF1A\u6240\u6709\u672A\u5B8C\u6210\u4EFB\u52A1\u90FD\u7B97\uFF0C\u5206\u6BCD\uFF1D\u4E00\u4E2A\u5B63\u5EA6\u7684\u4EA7\u80FD\uFF08\u6BCF\u4EBA {n} \u4EBA\u5929\uFF09\u3002\u540C\u4E00\u5957\u7B97\u6CD5\uFF1A\u4EFB\u52A1\u8981\u586B\u4E86\u5DE5\u4F5C\u91CF\u624D\u8FDB\u5F97\u53BB\u3002": "Scope \u201CAll\u201D: every open task counts; the denominator is one quarter of capacity ({n} person-days each). Same rule \u2014 only tasks with effort filled in are counted.",
+  "\u53BB\u6389\u8FD9\u6761\u5B50\u9879": "Remove this sub-task",
+  "\u4E0B\u4E2A\u6708": "Next month",
+  "\u53E6\u6709 {n} \u4EBA\u6709\u4EFB\u52A1\u4F46\u6CA1\u586B\u5DE5\u4F5C\u91CF\uFF1A\u8FDB\u4E0D\u4E86\u9971\u548C\u5EA6\u7EDF\u8BA1": "{n} more people have tasks but no effort filled in \u2014 they are left out of saturation",
+  "\u672C\u5468\u671F\u6CA1\u6709\u80FD\u7B97\u7684\u5DE5\u4F5C\u91CF\uFF08\u4EFB\u52A1\u6CA1\u622A\u6B62\u65E5\u6216\u6CA1\u586B\u5DE5\u4F5C\u91CF\uFF09": "No countable effort this period (tasks lack a due date or effort)",
+  "\u672C\u5468\u671F {k} \u9879": "{k} this period",
+  "\u8FD9\u4E2A\u4EBA\u624B\u4E0A\u6CA1\u6709\u672A\u5B8C\u6210\u7684\u4EFB\u52A1": "No open tasks for this person",
+  "\u6CA1\u4F30": "no effort",
+  "\u6253\u5F00\u4EFB\u52A1\u8BE6\u60C5": "Open task",
+  "\u70B9\u51FB\u6253\u5F00\u4EFB\u52A1\u8BE6\u60C5\uFF08\u53EF\u6539\u65E5\u671F / \u8D1F\u8D23\u4EBA / \u5DE5\u4F5C\u91CF / \u5B50\u9879\uFF09": "Click to open the task (dates / owners / effort / steps are editable)",
+  "\u767E\u5206\u6BD4\uFF1D\u672C\u5468\u671F\u5185\u672A\u5B8C\u6210\u4EFB\u52A1\u7684\u4EBA\u5929 \xF7 \u53EF\u7528\u4EBA\u5929\u3002\u4EFB\u52A1\u8981\u540C\u65F6\u6EE1\u8DB3\uFF1A\u6D3E\u7ED9\u4E86\u8FD9\u4E2A\u4EBA\u3001\u6709\u622A\u6B62\u65E5\uFF08\u843D\u5728\u672C\u5468\u671F\uFF09\u3001\u586B\u4E86\u5DE5\u4F5C\u91CF\uFF1B\u7F3A\u54EA\u6837\u5361\u7247\u4E0A\u4F1A\u5199\u51FA\u6765\u3002": "Percent = effort of this period's open tasks \xF7 available days. A task counts only if it is assigned to this person, has a due date inside the period, and has an effort estimate \u2014 whatever is missing is listed on the card.",
+  "{a} \u9879 \xB7 \u5176\u4E2D {b} \u9879\u6CA1\u586B\u5DE5\u4F5C\u91CF": "{a} items \xB7 {b} without effort",
+  "\u672C\u5468\u671F\u4EFB\u52A1": "This period",
+  "{n} \u9879\u4E0D\u5728\u672C\u5468\u671F": "{n} outside this period",
+  "{n} \u9879\u6CA1\u6392\u671F": "{n} unscheduled",
+  "{n} \u9879\u6CA1\u586B\u5DE5\u4F5C\u91CF": "{n} without effort",
+  "\u8FD9\u6761\u8BB0\u5F55\u53EB\u4EC0\u4E48": "Name this entry",
+  "\u6B63\u6587\u8FD8\u662F\u7A7A\u7684\uFF0C\u70B9\u300C\u7F16\u8F91\u300D\u5199\u70B9\u4EC0\u4E48": "Body is empty \u2014 hit \u201CEdit\u201D to write something",
+  "\u53D6\u6D88\u52FE\u9009": "Uncheck",
+  "\u52FE\u4E0A": "Check",
+  "{l} \xB7 {a} \u903E\u671F / {b} \u6709\u622A\u6B62 / {c} \u6CA1\u622A\u6B62": "{l} \xB7 {a} overdue / {b} with due / {c} without due",
+  "\u5B50\u9879 {a}/{b}\uFF08{p}%\uFF09\xB7 \u70B9\u4E00\u4E0B\u5C55\u5F00": "Sub-tasks {a}/{b} ({p}%) \xB7 click to expand",
+  "\uFF08\u672A\u586B\uFF0C\u6309\u4ECA\u5929\u7B97\uFF09": "(empty \u2014 counted from today)",
+  "\u5F00\u59CB {a} \xB7 \u6CA1\u6709\u622A\u6B62": "Start {a} \xB7 no due",
+  "\u5F00\u59CB {a} \xB7 \u622A\u6B62 {b} \xB7 \u4ECA\u5929\u8D70\u4E86 {p}%": "Start {a} \xB7 due {b} \xB7 {p}% through",
+  "\u8FDB\u884C\u4E2D \xB7 \u7B2C {n} \u5929": "Running \xB7 day {n}",
+  "{n} \u5929\u540E\u5F00\u59CB": "Starts in {n} d",
+  "\u903E\u671F {n} \u5929": "{n} days overdue",
+  "\u5269 {n} \u5929": "{n} days left",
+  "\u5DF2\u903E\u671F": "Overdue",
+  "\u8FDB\u884C\u4E2D \xB7 \u6CA1\u622A\u6B62": "In progress \xB7 no due",
+  "\u8FDB\u884C\u4E2D \xB7 \u6709\u622A\u6B62": "In progress \xB7 has due",
+  "\u6CA1\u622A\u6B62": "no due",
+  "\u6709\u622A\u6B62": "due-dated",
+  "\u4ECA": "today",
+  "\u5B8C\u6210\u8FDB\u5EA6": "Progress",
+  "\u6392\u5E8F\uFF08\u53EA\u7BA1\u8FD9\u4E00\u680F\uFF09\uFF1A\u70B9\u5F00\u9009\u53E3\u5F84\uFF0C\u518D\u70B9\u540C\u4E00\u4E2A\u6362\u65B9\u5411": "Sort (this column only): pick a key, pick it again to reverse",
+  "\u9879\u76EE\u6392\u5E8F\uFF1A\u540D\u79F0 / \u5B8C\u6210\u8FDB\u5EA6 / \u521B\u5EFA\u65F6\u95F4 / \u622A\u6B62\u65F6\u95F4": "Sort projects: name / progress / created / due",
   "\u6392\u5E8F\uFF1A{label} {dir}": "Sort: {label} {dir}",
   "\u9879\u76EE\u6392\u5E8F\uFF1A\u6309\u540D\u79F0 / \u521B\u5EFA\u65F6\u95F4 / \u622A\u6B62\u65F6\u95F4": "Sort projects: by name / created / due",
   "\u6309\u540D\u79F0 / \u521B\u5EFA\u65F6\u95F4 / \u622A\u6B62\u65F6\u95F4\u6392\uFF1B\u70B9\u540C\u4E00\u4E2A\u6362\u65B9\u5411": "Sort by name / created / due; pick the same one again to reverse",
@@ -2155,7 +3210,6 @@ var EN = {
   "\u5DF2\u6062\u590D\u53D1\u5E03\uFF0C\u7ED3\u675F\u65F6\u95F4\u5DF2\u53BB\u6389": "Publishing resumed \u2014 end date removed",
   "\u5DF2\u7ED3\u675F\uFF0C\u5DF2\u8BB0\u4E0B\u7ED3\u675F\u53D1\u5E03\u65F6\u95F4": "Ended \u2014 end date recorded",
   "\u622A\u6B62 {d}": "Due {d}",
-  "\u628A\u8FD9\u6761\u6D88\u606F\u5355\u72EC\u53D1\u5E03\u6210\u4E00\u4E2A\u522B\u4EBA\u80FD\u8BA2\u9605\u7684\u6E90": "Publish just this message as a feed others can subscribe to",
   "off": "off",
   "{a} / {b} \u4EBA\u5929": "{a} / {b} person-days",
   "{a} \u4E2A\u5230\u671F \xB7 {b} \u4E2A\u91CC\u7A0B\u7891 \xB7 \u6700\u6324 {c}\uFF08{d} \u4EF6\uFF09": "{a} due \xB7 {b} milestones \xB7 busiest {c} ({d} items)",
@@ -2290,8 +3344,6 @@ var EN = {
   "\u5220\u9664\u6863\u6848": "Delete profile",
   "\u5220\u9664\u8FD9\u6761\u8BB0\u5F55": "Delete this entry",
   "\u52A0\u6807\u7B7E\uFF0C\u56DE\u8F66": "Add a tag, press Enter",
-  "\u53D1\u5E03\u4E3A\u6D88\u606F\u6E90": "Publish as a feed",
-  "\u53D1\u5E03\u4E3A\u6D88\u606F\u6E90\u2026": "Publish as a feed\u2026",
   "\u53D1\u5E03\u5931\u8D25\uFF1A\u540D\u79F0\u7A7A\u7740": "Publish failed: name is empty",
   "\u53D1\u5E03\u6D88\u606F\u6E90": "Publish feed",
   "\u53EA\u6709\u6807\u9898\u5FC5\u586B\uFF1B\u65F6\u95F4\u5730\u70B9\u4EBA\u7269\u8FD9\u4E9B\u7559\u7740\u66F4\u597D\u627E\uFF0C\u4E5F\u53EF\u4EE5\u7A7A\u7740\u3002": "Only the title is required; date, place and people help you find it later \u2014 they can stay empty.",
@@ -2364,7 +3416,7 @@ var EN = {
   "\u65B0\u5EFA\u6807\u7B7E": "New tag",
   "\u65B0\u5EFA\u91CC\u7A0B\u7891 / \u5F52\u6863\u9879\u76EE": "New milestone / archive project",
   "\u65B0\u6807\u7B7E": "New tag",
-  "\u65B0\u6D88\u606F\u9ED8\u8BA4\u8FDB\u8FD9\u91CC\uFF0C\u53EA\u6709\u81EA\u5DF1\u770B\u3002\u70B9\u5F00\u67D0\u6761\u8349\u7A3F\u53EF\u4EE5\u300C\u53D1\u5E03\u4E3A\u6D88\u606F\u6E90\u300D\u3002": "New messages land here, visible only to you. Open a draft to publish it as a feed.",
+  "\u65B0\u6D88\u606F\u9ED8\u8BA4\u8FDB\u8FD9\u91CC\uFF0C\u53EA\u6709\u81EA\u5DF1\u770B\u3002\u8981\u628A\u6574\u4EFD\u6E90\u53D1\u51FA\u53BB\uFF0C\u7528\u4E0A\u9762\u7684\u300C\u53D1\u5E03\u6D88\u606F\u6E90\u2026\u300D\u3002": "New messages land here, visible only to you. To share the whole feed, use \u201CPublish feed\u2026\u201D above.",
   "\u65B0\u91CC\u7A0B\u7891\u540D": "New milestone name",
   "\u65B0\u9879\u76EE\u540D\uFF08= \u6587\u4EF6\u540D\uFF09": "New project name (= file name)",
   "\u666E\u901A": "Normal",
@@ -2417,13 +3469,14 @@ var EN = {
   "\u8BA2\u9605\u5730\u5740\uFF08\u53EF\u7C98\u8D34 @URL:\u2026\uFF09": "Subscribe URL (you can paste @URL:\u2026)",
   "\u8BA2\u9605\u5931\u8D25\uFF1A": "Subscribe failed: ",
   "\u8BB0\u5F55": "Logged",
-  "\u8BB0\u5F55\u662F\u300C\u5B9E\u9645\u53D1\u751F\u300D\u7684\u4E8B\uFF1B\u8BA1\u5212\u5916\u7684\u4E8B\u4E5F\u8BB0\u5728\u8FD9\u91CC": "Entries are what actually happened; things outside the plan get logged here too",
+  "\u8BB0\u5F55\u662F\u300C\u5B9E\u9645\u53D1\u751F\u300D\u7684\u4E8B": "Entries are what actually happened",
   "\u8BC6\u522B\u5230": "Detected",
   "\u8BF4\u660E": "About",
   "\u8C01\u5728\u573A / \u8C01\u4EA4\u529E\uFF0C\u9017\u53F7\u5206\u5F00": "Who was there / who asked \u2014 comma separated",
   "\u8C08\u4E86\u4EC0\u4E48 / \u51B3\u5B9A\u4E86\u4EC0\u4E48 / \u4E0B\u4E00\u6B65\uFF08\u4F1A\u5199\u6210\u6587\u4EF6\u91CC\u7684\u5F15\u7528\u5757\uFF09": "What was discussed / decided / next step (becomes a quote block in the file)",
   "\u8DDF\u968F Obsidian\uFF0C\u6216\u5F3A\u5236\u6DF1\u8272/\u6D45\u8272\u3002\u4E3B\u754C\u9762\u53F3\u4E0A\u89D2\u7684\u6309\u94AE\u4E5F\u80FD\u5207\u3002": "Follow Obsidian, or force dark/light. The button in the top right does the same.",
   "\u8F6C\u4E3A\u4EFB\u52A1\u2026": "Convert to task\u2026",
+  "\u628A\u8FD9\u53E5\u8BDD\u5EFA\u6210\u4E00\u6761\u4EFB\u52A1\uFF08\u6807\u7B7E\u4E00\u8D77\u5E26\u8FC7\u53BB\uFF09": "Turn this line into a task (tags come along)",
   "\u8FD8\u6CA1\u540C\u6B65\u8FC7\u3002\u4E5F\u53EF\u4EE5\u70B9\u4E0B\u9762\u7684\u6309\u94AE\u624B\u52A8\u6765\u4E00\u6B21\u3002": "Never synced yet. You can also trigger one manually below.",
   "\u8FD8\u6CA1\u586B": "Not set",
   "\u8FD8\u6CA1\u6709\u4EBA\u5458\u6863\u6848\uFF08\u4EBA\u5458\u9875\u53EF\u4EE5\u65B0\u5EFA\uFF09": "No profiles yet (add them on the Crew tab)",
@@ -2692,6 +3745,49 @@ var EN = {
   "\u505A\u4E86\u4EC0\u4E48": "What did you do",
   "\u9879\u76EE": "Project",
   "\u8D1F\u8D23\u4EBA": "Owner",
+  "\u6211\u662F\u8C01": "Who am I",
+  "\u63A5\u4E0B\u6765 {n} \u5929": "Next {n} days",
+  "\u4ECE crew \u91CC\u9009\u81EA\u5DF1\u3002\u8BBE\u4E86\u4E4B\u540E\uFF0C\u65E5\u5386\u53F3\u4FA7\u300C\u8FD9\u5929\u8981\u505A\u7684\u300D\u53EF\u4EE5\u53EA\u5217\u6211\u540D\u4E0B\u7684\u4EFB\u52A1\uFF08\u4E0D\u8BBE\uFF1D\u4E0D\u6309\u4EBA\u5458\u8FC7\u6EE4\uFF09\u3002": "Pick yourself from crew. Once set, the day-view list can show only tasks assigned to you (unset = no owner filter).",
+  "\u53EA\u770B\u6211\u540D\u4E0B\u7684\uFF0C\u70B9\u4E00\u4E0B\u770B\u5168\u90E8": "Only mine \u2014 click to see everyone",
+  "\u770B\u5168\u90E8\uFF0C\u70B9\u4E00\u4E0B\u53EA\u770B\u6211\u540D\u4E0B\u7684": "Everyone \u2014 click to see only mine",
+  "\u4E0D\u8BBE\u7F6E": "Not set",
+  "\u9009\u4E00\u4E2A crew \u91CC\u7684\u4EBA\u5458\uFF08\u4E5F\u4F1A\u5217\u51FA\u4EFB\u52A1\u91CC\u51FA\u73B0\u8FC7\u7684\u8D1F\u8D23\u4EBA\uFF09\u3002\u8BBE\u4E86\u4E4B\u540E\uFF0C\u65E5\u5386\u53F3\u4FA7\u300C\u8FD9\u5929\u8981\u505A\u7684\u300D\u53EF\u4EE5\u53EA\u5217\u6211\u540D\u4E0B\u7684\u4EFB\u52A1\uFF08\u4E0D\u8BBE\uFF1D\u4E0D\u6309\u4EBA\u5458\u8FC7\u6EE4\uFF09\u3002": "Pick yourself from crew (owners seen in tasks are listed too). Once set, the day-view list can show only tasks assigned to you (unset = no owner filter).",
+  "\u9009\u4E00\u4E2A crew \u91CC\u7684\u4EBA\u5458\u3002\u8BBE\u4E86\u4E4B\u540E\uFF0C\u65E5\u5386\u53F3\u4FA7\u300C\u8FD9\u5929\u8981\u505A\u7684\u300D\u53EF\u4EE5\u53EA\u5217\u6211\u540D\u4E0B\u7684\u4EFB\u52A1\uFF08\u4E0D\u8BBE\uFF1D\u4E0D\u6309\u4EBA\u5458\u8FC7\u6EE4\uFF09\u3002": "Pick yourself from crew. Once set, the day-view list can show only tasks assigned to you (unset = no owner filter).",
+  "\u300C\u8FD9\u5929\u8981\u505A\u7684\u300D\u770B\u591A\u8FDC": "How far the day list looks",
+  "\u5F00\u5C55\u4E2D\u7684\u4EFB\u52A1\uFF0C\u{1F4C5} \u8D85\u8FC7\u300C\u8FD9\u5929 + \u8FD9\u4E48\u591A\u5929\u300D\u7684\u5C31\u4E0D\u5217\u51FA\u6765\uFF080 = \u4E0D\u8BBE\u4E0A\u9650\uFF09\u3002\u9ED8\u8BA4 7 \u5929\u3002": "In-progress tasks due later than this day + N days are left out (0 = no limit). Default 7 days.",
+  "7 \u5929\uFF08\u9ED8\u8BA4\uFF09": "7 days (default)",
+  "14 \u5929": "14 days",
+  "30 \u5929": "30 days",
+  "\u4E0D\u8BBE\u4E0A\u9650": "No limit",
+  "\u6211\u7684": "Mine",
+  "\u5DF2\u9690\u85CF {n} \u6761": "{n} hidden",
+  "\u5171 {n} \u6761\uFF0C\u8D85\u51FA\u7684\u6298\u53E0\u8D77\u6765\u4E86": "{n} in total; the rest are collapsed",
+  "\u8FD8\u6709 {n} \u6761\u2026": "{n} more\u2026",
+  "\u672A\u6309\u671F\u5B8C\u6210": "Missed that day",
+  "\u5199\u8FD9\u4E00\u5929\u7684\u5DE5\u4F5C\u8BB0\u5F55\u2026": "Write this day's note\u2026",
+  "\u5220\u9664\u8FD9\u4E2A\u65E5\u7A0B\u5757": "Delete this calendar entry",
+  "\u5DF2\u5220\u6389\u8FD9\u4E2A\u65E5\u7A0B\u5757\uFF08\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF09": "Calendar entry deleted (the task itself stays)",
+  "\u4EFB\u52A1\u540D\u8BF7\u5728\u4EFB\u52A1\u8BE6\u60C5\u91CC\u6539\uFF0C\u6539\u5B8C\u8FD9\u91CC\u548C\u65E5\u5386\u4E0A\u7684\u5757\u4F1A\u4E00\u8D77\u66F4\u65B0\u3002": "Rename it in the task details; the entry line and calendar blocks follow along.",
+  "\u6CA1\u5BF9\u4E0A\u54EA\u6761\u4EFB\u52A1\uFF08\u53EF\u80FD\u6539\u8FC7\u540D\u6216\u642C\u8D70\u4E86\uFF09\uFF0C\u4E0B\u9762\u8BB0\u7684\u5185\u5BB9\u4ECD\u4F1A\u539F\u6837\u4FDD\u7559\u3002": "This entry no longer matches a task (renamed or moved), but what you write below is kept as-is.",
+  "\u8FD9\u4E00\u5929\u505A\u4E86\u4EC0\u4E48\uFF08\u8BB0\u5230\u4EFB\u52A1\u5E95\u4E0B\u8FD9\u4E00\u5929\u7684\u5DE5\u4F5C\u8BB0\u5F55\u91CC\uFF09": "What happened this day (saved as this day's note under the task)",
+  "\u5DF2\u5199\u8FDB\u4EFB\u52A1\u8FD9\u4E00\u5929\u7684\u5DE5\u4F5C\u8BB0\u5F55": "Saved into that day's note on the task",
+  "\u5220\u6389\u8FD9\u4E2A\u65E5\u7A0B\u5757": "Delete this calendar entry",
+  "\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF1B**\u8FD9\u4E00\u5929\u7684\u5907\u6CE8**\uFF08{d}\uFF09\u4E5F\u4F1A\u4E00\u8D77\u5220\u6389\u3002": "The task itself stays; **this day's note** ({d}) will be removed too.",
+  "\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF0C\u53EA\u5220\u6389\u8FD9\u4E00\u5929\u6392\u7684\u5757\u3002": "The task itself stays; only this day's entry is removed.",
+  "\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF0C\u53EA\u6E05\u6389\u6392\u671F\u65E5\u4E0E\u65F6\u95F4\u6BB5\u3002": "The task itself stays; only the scheduled date and time are cleared.",
+  "\u66F4\u8FDC": "Later",
+  "{a} \u903E\u671F / {b} \u8981\u505A / {c} \u5DF2\u5B8C\u6210 / {d} \u672A\u5206\u914D\u91CC\u7A0B\u7891 / {e} \u5F85\u6392\u671F / {f} \u66F4\u8FDC": "{a} overdue / {b} to do / {c} done / {d} no milestone / {e} unscheduled / {f} later",
+  "\u6700\u8FD1 {d}": "nearest {d}",
+  "\u4EE5\u4E0B {n} \u6761\u8FD8\u6CA1\u5F00\u59CB": "{n} not started yet",
+  "\uFF08{d} \u8D77\uFF09": " (from {d})",
+  "\u672A\u5F00\u59CB": "Not started",
+  "\u6539\u65E5\u671F / \u65F6\u95F4\u2026": "Change date / time\u2026",
+  "\u6539\u65E5\u7A0B": "Move this entry",
+  "\u65E5\u671F\u8981\u50CF 2026-11-11": "The date should look like 2026-11-11",
+  "\u65F6\u95F4\u8981\u50CF 09:30": "The time should look like 09:30",
+  "\u7ED3\u675F\u8981\u665A\u4E8E\u5F00\u59CB": "The end must be later than the start",
+  "\u5DF2\u6539\u5230 {d} {a}\u2013{b}": "Moved to {d} {a}\u2013{b}",
+  "\u65E5\u671F\uFF1D\u8FD9\u6761\u65E5\u7A0B\u6392\u5728\u54EA\u5929\uFF1B\u5F00\u59CB / \u7ED3\u675F\uFF1D\u5F53\u5929\u7684\u65F6\u95F4\u6BB5\u3002": "Date = which day this entry sits on; start / end = its time range that day.",
   "\u65E5\u671F": "Date",
   "\u5F00\u59CB": "Start",
   "\u7ED3\u675F": "End",
@@ -2715,6 +3811,312 @@ function t(zh, vars) {
   if (!vars) return template;
   return template.replace(/\{(\w+)\}/g, (all, key) => key in vars ? String(vars[key]) : all);
 }
+
+// src/views/dom.ts
+function setSvgMarkup(svg, markup) {
+  const doc = new DOMParser().parseFromString(
+    `<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`,
+    "image/svg+xml"
+  );
+  const nodes = Array.from(doc.documentElement.childNodes).map((node) => svg.ownerDocument.importNode(node, true));
+  svg.replaceChildren(...nodes);
+}
+var ICON_SHAPES = {
+  "chev-l": [["path", { d: "m15 18-6-6 6-6" }]],
+  "chev-r": [["path", { d: "m9 18 6-6-6-6" }]],
+  "chev-d": [["path", { d: "m6 9 6 6 6-6" }]],
+  "pen": [["path", { d: "M12 20h9" }], ["path", { d: "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" }]],
+  "plus": [["path", { d: "M12 5v14" }], ["path", { d: "M5 12h14" }]],
+  "close": [["path", { d: "M18 6 6 18" }], ["path", { d: "M6 6l12 12" }]],
+  "dots": [["circle", { cx: 5, cy: 12, r: 1 }], ["circle", { cx: 12, cy: 12, r: 1 }], ["circle", { cx: 19, cy: 12, r: 1 }]],
+  "updown": [["path", { d: "M8 3v18" }], ["path", { d: "M8 3 4 7m4-4 4 4" }], ["path", { d: "M16 21V3" }], ["path", { d: "m16 21 4-4m-4 4-4-4" }]],
+  "inbox": [["path", { d: "M3 6h18v12H3z" }], ["path", { d: "m3 7 9 6 9-6" }]],
+  "menu": [["path", { d: "M4 6h16M4 12h16M4 18h16" }]],
+  "list": [["path", { d: "M8 6h13M8 12h13M8 18h13" }], ["path", { d: "M3 6h.01M3 12h.01M3 18h.01" }]],
+  "refresh": [["path", { d: "M21 12a9 9 0 1 1-2.6-6.4" }], ["path", { d: "M21 3v6h-6" }]],
+  "expand": [["path", { d: "M15 3h6v6M9 21H3v-6" }], ["path", { d: "M21 3l-7 7M3 21l7-7" }]],
+  "star": [["path", { d: "m12 3 2.9 6 6.6.9-4.8 4.6 1.1 6.5L12 18l-5.8 3 1.1-6.5L2.5 9.9 9.1 9Z" }]],
+  "warn": [["path", { d: "M12 9v4M12 17h.01" }], ["path", { d: "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" }]],
+  "check": [["path", { d: "M20 6 9 17l-5-5" }]],
+  "undo": [["path", { d: "M3 7v6h6" }], ["path", { d: "M3.5 13a9 9 0 1 0 2.6-6.4L3 9" }]],
+  "spark": [["path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" }]]
+};
+function svgIcon(parent, name, size = 14) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.4");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const [tag, attrs] of ICON_SHAPES[name] || []) {
+    const node = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
+    svg.appendChild(node);
+  }
+  svg.addClass("tlt-svg");
+  parent.appendChild(svg);
+  return svg;
+}
+
+// src/views/link-suggest.ts
+function attachLinkSuggest(app, ta) {
+  const doc = ta.ownerDocument;
+  const adopt = (el2) => doc === document ? el2 : doc.adoptNode(el2);
+  const pop = adopt(createDiv({ cls: "tlt-suggest tlt-hidden" }));
+  doc.body.appendChild(pop);
+  let hits = [];
+  let active = 0;
+  let trigger = -1;
+  let bang = false;
+  let lastQ = "";
+  let lastStart = -1;
+  const IMG = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+  const files = () => {
+    const v = app.vault;
+    const all = v.getFiles?.() ?? v.getMarkdownFiles?.() ?? [];
+    return all;
+  };
+  const score = (name, path, q) => {
+    const n = name.toLowerCase();
+    const p = path.toLowerCase();
+    const s = q.toLowerCase();
+    if (!s) return 1;
+    if (n.startsWith(s)) return 100 - name.length;
+    const i = n.indexOf(s);
+    if (i >= 0) return 60 - i;
+    if (p.includes(s)) return 30;
+    let j = 0;
+    for (const ch of n) {
+      if (ch === s[j]) j++;
+      if (j === s.length) break;
+    }
+    return j === s.length ? 10 : -1;
+  };
+  const close = () => {
+    pop.addClass("tlt-hidden");
+    pop.empty();
+    hits = [];
+    trigger = -1;
+    lastQ = "";
+    lastStart = -1;
+  };
+  const probe = () => {
+    const pos = ta.selectionStart ?? 0;
+    if (pos !== (ta.selectionEnd ?? 0)) return null;
+    const before = ta.value.slice(0, pos);
+    const open = before.lastIndexOf("[[");
+    if (open < 0) return null;
+    const q = before.slice(open + 2);
+    if (q.includes("]") || q.includes("\n") || q.includes("|")) return null;
+    const b = open > 0 && before[open - 1] === "!";
+    return { start: b ? open - 1 : open, q, bang: b };
+  };
+  const paint = () => {
+    pop.empty();
+    const keepScroll = () => {
+      const on = pop.querySelector(".tlt-suggest-i.on");
+      on?.scrollIntoView?.({ block: "nearest" });
+    };
+    hits.forEach((h, i) => {
+      const row2 = adopt(createDiv({ cls: "tlt-suggest-i" + (i === active ? " on" : "") }));
+      row2.appendChild(adopt(createSpan({ text: h.file.basename })));
+      row2.appendChild(adopt(createSpan({ cls: "tlt-suggest-p", text: h.file.path })));
+      row2.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        pick(i);
+      });
+      pop.appendChild(row2);
+    });
+    if (!hits.length) {
+      close();
+      return;
+    }
+    const r = ta.getBoundingClientRect();
+    pop.style.left = `${Math.round(r.left)}px`;
+    pop.style.top = `${Math.round(r.bottom + 4)}px`;
+    pop.style.minWidth = `${Math.max(200, Math.min(420, Math.round(r.width)))}px`;
+    pop.removeClass("tlt-hidden");
+    keepScroll();
+  };
+  const refresh = () => {
+    const p = probe();
+    if (!p) {
+      close();
+      return;
+    }
+    if (p.start === lastStart && p.q === lastQ && hits.length) {
+      bang = p.bang;
+      return;
+    }
+    trigger = p.start;
+    bang = p.bang;
+    lastStart = p.start;
+    lastQ = p.q;
+    const scored = files().map((file) => ({ file, score: score(file.basename, file.path, p.q) })).filter((x) => x.score >= 0).sort((a, b) => {
+      if (bang) {
+        const ai = IMG.test(a.file.name) ? 1 : 0;
+        const bi = IMG.test(b.file.name) ? 1 : 0;
+        if (ai !== bi) return bi - ai;
+      }
+      if (b.score !== a.score) return b.score - a.score;
+      return a.file.path.length - b.file.path.length;
+    }).slice(0, 20);
+    hits = scored;
+    active = 0;
+    paint();
+  };
+  const pick = (i) => {
+    const hit = hits[i];
+    if (!hit || trigger < 0) {
+      close();
+      return;
+    }
+    const pos = ta.selectionStart ?? 0;
+    const name = hit.file.extension === "md" ? hit.file.basename : hit.file.name;
+    const link = `${bang ? "!" : ""}[[${name}]]`;
+    ta.value = ta.value.slice(0, trigger) + link + ta.value.slice(pos);
+    const caret = trigger + link.length;
+    ta.setSelectionRange(caret, caret);
+    close();
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.focus();
+  };
+  const onInput = () => refresh();
+  const onKey = (ev) => {
+    if (pop.hasClass("tlt-hidden")) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!hits.length) return;
+      active = (active + (ev.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
+      paint();
+      return;
+    }
+    if (ev.key === "Enter" || ev.key === "Tab") {
+      ev.preventDefault();
+      pick(active);
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+    }
+  };
+  const onBlur = () => window.setTimeout(close, 120);
+  const onSel = () => {
+    if (!pop.hasClass("tlt-hidden")) refresh();
+  };
+  ta.addEventListener("input", onInput);
+  ta.addEventListener("keydown", onKey);
+  ta.addEventListener("blur", onBlur);
+  ta.addEventListener("click", onSel);
+  ta.addEventListener("keyup", onSel);
+  return () => {
+    ta.removeEventListener("input", onInput);
+    ta.removeEventListener("keydown", onKey);
+    ta.removeEventListener("blur", onBlur);
+    ta.removeEventListener("click", onSel);
+    ta.removeEventListener("keyup", onSel);
+    pop.remove();
+  };
+}
+
+// src/views/md-field.ts
+var MarkdownField = class {
+  constructor(app, opts) {
+    this.modeBtn = null;
+    this.comp = new Component();
+    this.editing = false;
+    this.detachSuggest = null;
+    this.app = app;
+    this.opts = opts;
+    this.el = createDiv({ cls: "tlt-mdf" });
+    this.head = this.el.createDiv({ cls: "tlt-mdf-h" });
+    if (opts.label) this.head.createSpan({ cls: "tlt-mdf-l", text: opts.label });
+    const tail = this.head.createSpan({ cls: "tlt-mdf-tail" });
+    if (!opts.readOnly) {
+      const btn = tail.createEl("button", { cls: "tlt-btn tiny", text: t("\u7F16\u8F91") });
+      btn.type = "button";
+      btn.onclick = () => this.setMode(!this.editing);
+      this.modeBtn = btn;
+    }
+    this.preview = this.el.createDiv({ cls: "tlt-mdf-prev markdown-rendered" });
+    this.ta = this.el.createEl("textarea", { cls: "tlt-mdf-ta" });
+    this.ta.value = opts.value;
+    this.ta.placeholder = opts.placeholder ?? "";
+    if (opts.minHeight) this.ta.style.minHeight = `${opts.minHeight}px`;
+    this.ta.addEventListener("input", () => this.emit());
+    this.el.appendChild(this.ta);
+    if (!opts.readOnly) this.detachSuggest = attachLinkSuggest(app, this.ta);
+    this.comp.load();
+    this.setMode(!opts.value.trim() && !opts.readOnly);
+  }
+  get value() {
+    return this.ta.value;
+  }
+  set value(v) {
+    this.ta.value = v ?? "";
+    if (!this.editing) void this.paint();
+  }
+  /** 失焦前把编辑框里的内容同步回值（保存方一般直接读 value） */
+  focus() {
+    this.ta.focus();
+  }
+  destroy() {
+    try {
+      this.detachSuggest?.();
+    } catch {
+    }
+    try {
+      this.comp.unload();
+    } catch {
+    }
+  }
+  emit() {
+    this.opts.onChange?.(this.ta.value);
+  }
+  setMode(edit) {
+    this.editing = edit;
+    if (this.modeBtn) this.modeBtn.textContent = edit ? t("\u9884\u89C8") : t("\u7F16\u8F91");
+    if (edit) {
+      this.preview.addClass("tlt-hidden");
+      this.ta.removeClass("tlt-hidden");
+      this.ta.focus();
+    } else {
+      this.ta.addClass("tlt-hidden");
+      this.preview.removeClass("tlt-hidden");
+      void this.paint();
+    }
+  }
+  async paint() {
+    this.preview.empty();
+    const md = this.ta.value;
+    if (!md.trim()) {
+      this.preview.createDiv({
+        cls: "tlt-hint",
+        text: this.opts.readOnly ? t("\uFF08\u7A7A\uFF09") : t("\u8FD8\u6CA1\u5199\u5185\u5BB9\uFF0C\u70B9\u300C\u7F16\u8F91\u300D\u5199\u70B9\u4EC0\u4E48")
+      });
+      return;
+    }
+    await MarkdownRenderer.render(this.app, md, this.preview, this.opts.sourcePath, this.comp);
+    if (this.opts.readOnly) return;
+    this.preview.querySelectorAll("input[type=checkbox]").forEach((cb, i) => {
+      cb.removeAttribute("disabled");
+      cb.onclick = (ev) => {
+        ev.preventDefault();
+        const next = toggleMdCheckbox(this.ta.value, i);
+        if (next === this.ta.value) return;
+        this.ta.value = next;
+        this.emit();
+        void this.paint();
+      };
+    });
+  }
+};
 
 // src/views/modals.ts
 function el(tag, cls, text) {
@@ -2871,11 +4273,28 @@ function projectPicker(app, store, parent, init, draft) {
   msWrap.append(msSel, msNew);
   msRow.appendChild(msWrap);
 }
+function scopeRow(parent, draft) {
+  const r = row(parent, t("\u5F52\u5C5E"));
+  const wrap = el("div", "tlt-quick");
+  const paint = () => {
+    wrap.empty();
+    ["\u5DE5\u4F5C", "\u4E2A\u4EBA"].forEach((v) => {
+      const b = el("button", "tlt-chip" + (draft.scope === v ? " on" : ""), t(v));
+      b.onclick = () => {
+        draft.scope = v;
+        paint();
+      };
+      wrap.appendChild(b);
+    });
+  };
+  paint();
+  r.appendChild(wrap);
+}
 function tagPicker(store, parent, draft) {
   const tagRow = row(parent, t("\u6807\u7B7E"));
   const tagWrap = el("div", "tlt-quick");
   const known = Array.from(new Set(store.tasks.flatMap((x) => x.tags || [])));
-  const all = Array.from(/* @__PURE__ */ new Set(["\u5DE5\u4F5C", "\u4E2A\u4EBA", ...store.tags, ...known, ...draft.tags]));
+  const all = Array.from(/* @__PURE__ */ new Set([...store.tags, ...known, ...draft.tags])).filter((x) => x !== "\u5DE5\u4F5C" && x !== "\u4E2A\u4EBA");
   const paint = () => {
     tagWrap.empty();
     all.forEach((tg) => {
@@ -2902,7 +4321,7 @@ function tagPicker(store, parent, draft) {
   paint();
   tagRow.appendChild(tagWrap);
 }
-function ownerSelect(store, parent, draft) {
+function ownerSelect(app, store, parent, draft) {
   const wrap = el("div", "tlt-ownerbox");
   const line = el("div", "tlt-quick");
   const pop = el("div", "tlt-pickpop inline tlt-hidden");
@@ -2910,6 +4329,7 @@ function ownerSelect(store, parent, draft) {
     pop.empty();
     const search = el("input", "tlt-input tlt-picksearch");
     search.placeholder = t("\u641C\u540D\u5B57\u6216\u5C97\u4F4D");
+    search.setAttribute("data-ownersearch", "1");
     const list = el("div", "tlt-picklist");
     const fill = () => {
       list.empty();
@@ -2932,9 +4352,37 @@ function ownerSelect(store, parent, draft) {
         list.appendChild(r);
       });
     };
+    const createWith = (prefill) => {
+      new NewStaffModal(app, store, (created) => {
+        draft.owners = draft.owners.includes(created) ? draft.owners : [...draft.owners, created];
+        paint();
+        fill();
+      }).open();
+    };
+    search.addEventListener("keydown", (ev) => {
+      if (ev.isComposing || ev.key === "Process") return;
+      if (ev.key !== "Enter") return;
+      const q = search.value.trim();
+      if (!q) return;
+      ev.preventDefault();
+      const hit = store.staff.find((x) => x.name === q) || store.staff.filter((x) => x.name.includes(q))[0];
+      if (hit) {
+        draft.owners = draft.owners.includes(hit.name) ? draft.owners : [...draft.owners, hit.name];
+        paint();
+        fill();
+        return;
+      }
+      new Notice(t("\u6CA1\u6709\u300C{n}\u300D\u8FD9\u4E2A\u4EBA\uFF0C\u70B9\u4E0B\u9762\u7684\u300C\uFF0B \u65B0\u5EFA\u4EBA\u5458\u300D\u5EFA\u4E00\u4E2A", { n: q }), 3500);
+    });
+    const addRow = el("button", "tlt-pickadd", t("\uFF0B \u65B0\u5EFA\u4EBA\u5458"));
+    addRow.setAttribute("data-owneradd", "1");
+    addRow.onclick = (ev) => {
+      ev.stopPropagation();
+      createWith(search.value.trim());
+    };
     search.oninput = fill;
     fill();
-    pop.append(search, list);
+    pop.append(search, list, addRow);
   };
   const paint = () => {
     line.empty();
@@ -2976,6 +4424,132 @@ function ownerSelect(store, parent, draft) {
   wrap.append(line, pop);
   parent.appendChild(wrap);
 }
+function seedDue(due, start, commit, mode = "follow") {
+  if (mode === "peek") {
+    let seeded = false;
+    const seed = () => {
+      if (seeded || due.value || !start.value) return;
+      due.value = start.value;
+      due.classList.add("is-auto");
+      seeded = true;
+    };
+    due.addEventListener("pointerdown", seed, true);
+    due.addEventListener("mousedown", seed, true);
+    due.addEventListener("keydown", seed);
+    due.addEventListener("focus", seed);
+    due.addEventListener("input", () => {
+      seeded = false;
+      due.classList.remove("is-auto");
+      commit(due.value);
+    });
+    due.addEventListener("change", () => {
+      seeded = false;
+      due.classList.remove("is-auto");
+      commit(due.value);
+    });
+    due.addEventListener("blur", () => {
+      if (seeded && due.value === start.value) {
+        due.value = "";
+      }
+      due.classList.remove("is-auto");
+      seeded = false;
+    });
+    start.addEventListener("change", () => {
+      if (!start.value || !due.value || due.value >= start.value) return;
+      seeded = false;
+      due.value = start.value;
+      due.classList.add("is-auto");
+      commit(due.value);
+    });
+    start.addEventListener("blur", () => {
+      if (!start.value || !due.value || due.value >= start.value) return;
+      seeded = false;
+      due.value = start.value;
+      due.classList.add("is-auto");
+      commit(due.value);
+    });
+    return;
+  }
+  const clampDue = () => {
+    if (!start.value || !due.value) return false;
+    if (due.value >= start.value) return false;
+    due.value = start.value;
+    due.classList.add("is-auto");
+    commit(due.value);
+    return true;
+  };
+  start.addEventListener("change", clampDue);
+  let userSet = false;
+  const follow = () => {
+    if (clampDue()) return;
+    if (userSet || !start.value || due.value === start.value) return;
+    due.value = start.value;
+    due.classList.add("is-auto");
+    commit(start.value);
+  };
+  start.addEventListener("change", follow);
+  start.addEventListener("blur", follow);
+  follow();
+  due.addEventListener("input", () => {
+    userSet = true;
+    due.classList.remove("is-auto");
+  });
+  due.addEventListener("change", () => {
+    userSet = true;
+    due.classList.remove("is-auto");
+    commit(due.value);
+  });
+}
+var NewStaffModal = class extends TltModal {
+  constructor(app, store, onDone) {
+    super(app);
+    this.store = store;
+    this.onDone = onDone;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    contentEl.appendChild(el("div", "tlt-m-title", t("\u65B0\u5EFA\u4EBA\u5458")));
+    const nameRow = row(contentEl, t("\u59D3\u540D"));
+    const name = el("input", "tlt-input wide");
+    name.placeholder = t("\u59D3\u540D\uFF08\u4F1A\u5EFA\u4E00\u4E2A crew/<\u59D3\u540D>.md\uFF09");
+    name.setAttribute("data-staffname", "1");
+    nameRow.appendChild(name);
+    const roleRow = row(contentEl, t("\u5C97\u4F4D"));
+    const role = el("input", "tlt-input wide");
+    role.placeholder = t("\u7B97\u6CD5\u5DE5\u7A0B\u5E08\uFF08\u53EF\u7559\u7A7A\uFF09");
+    role.setAttribute("data-staffrole", "1");
+    roleRow.appendChild(role);
+    contentEl.appendChild(el("div", "tlt-hint", t("\u4EA7\u80FD\u3001\u5728\u5C97\u5929\u6570\u3001\u6280\u80FD\u5728\u751F\u6210\u7684\u6863\u6848\u6587\u4EF6\u91CC\u6539\uFF08\u4EBA\u5458\u9875\u53EF\u6253\u5F00\uFF09\u3002")));
+    const foot = el("div", "tlt-m-foot");
+    const cancel = el("button", "tlt-btn", t("\u53D6\u6D88"));
+    cancel.onclick = () => this.close();
+    const ok = el("button", "tlt-btn pri", t("\u521B\u5EFA"));
+    ok.setAttribute("data-staffok", "1");
+    ok.onclick = () => {
+      void (async () => {
+        const n = name.value.trim();
+        if (!n) {
+          new Notice(t("\u5148\u5199\u540D\u5B57"));
+          return;
+        }
+        const made = await this.store.addStaff(n, role.value.trim() || void 0);
+        if (!made) {
+          new Notice(t("\u300C{n}\u300D\u5DF2\u7ECF\u6709\u6863\u6848\u4E86", { n }));
+          this.close();
+          void this.onDone(n);
+          return;
+        }
+        await this.store.load();
+        this.close();
+        void this.onDone(n);
+      })();
+    };
+    foot.append(cancel, ok);
+    contentEl.appendChild(foot);
+    window.setTimeout(() => name.focus(), 40);
+  }
+};
 var NewProjectModal = class extends TltModal {
   constructor(app, store, onDone) {
     super(app);
@@ -3087,27 +4661,37 @@ var TaskModal = class extends TltModal {
       project: task.project,
       milestone: task.milestone,
       tags: [...task.tags || []],
+      scope: task.scope === "\u4E2A\u4EBA" ? "\u4E2A\u4EBA" : "\u5DE5\u4F5C",
       start: task.start,
       due: task.due,
       est: task.est,
       wl: task.wl,
       pw: task.pw,
       pri: task.pri,
-      owners: [...task.owners]
+      owners: [...task.owners],
+      note: task.note || ""
     };
   }
   /** 子项动过之后：重新读盘拿最新的 steps，再重画这一层（不重读会看不到刚加的那条） */
-  async refreshSteps() {
+  async refreshSteps(keepFocus = false) {
     await this.store.load();
     const fresh = this.store.tasks.find((x) => x.file === this.task.file && x.title === this.task.title);
     if (fresh) this.task = fresh;
     this.contentEl.empty();
     void this.onOpen();
+    if (keepFocus) {
+      const input = this.contentEl.querySelector(".tlt-step-add");
+      if (input) {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+    }
   }
   /** 就地改子项文字（回车保存，Esc 取消） */
   editStep(span, index) {
     const input = el("input", "tlt-step-edit");
-    input.value = span.textContent ?? "";
+    const original = span.textContent ?? "";
+    input.value = original;
     span.replaceWith(input);
     input.focus();
     input.select();
@@ -3116,11 +4700,12 @@ var TaskModal = class extends TltModal {
       void (async () => {
         if (done) return;
         done = true;
-        if (save) await this.store.setStepText(this.task, index, input.value);
+        if (save && input.value !== original) await this.store.setStepText(this.task, index, input.value);
         await this.refreshSteps();
       })();
     };
     input.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
       if (e.key === "Enter") {
         e.preventDefault();
         commit(true);
@@ -3144,6 +4729,7 @@ var TaskModal = class extends TltModal {
     };
     contentEl.appendChild(title);
     projectPicker(this.app, this.store, contentEl, { project: t2.project, milestone: t2.milestone }, this.draft);
+    scopeRow(contentEl, this.draft);
     tagPicker(this.store, contentEl, this.draft);
     const dates = row(contentEl, t("\u65F6\u95F4"));
     const dline = el("div", "tlt-dline");
@@ -3162,6 +4748,7 @@ var TaskModal = class extends TltModal {
     dIn.onchange = () => {
       this.draft.due = dIn.value || void 0;
     };
+    seedDue(dIn, start, (v) => this.draft.due = v || void 0, "peek");
     dline.append(start, arrow, dIn);
     dates.appendChild(dline);
     const estRow = row(contentEl, t("\u5DE5\u4F5C\u91CF"));
@@ -3181,9 +4768,9 @@ var TaskModal = class extends TltModal {
     };
     estRow.appendChild(estInput);
     const pri = row(contentEl, t("\u4F18\u5148\u7EA7"));
-    seg(pri, [{ v: 0, t: t("\u4F4E") }, { v: 1, t: t("\u666E\u901A") }, { v: 2, t: t("\u9AD8") }, { v: 3, t: t("\u7D27\u6025") }], this.draft.pri || 1, (v) => this.draft.pri = v);
+    seg(pri, [{ v: 1, t: t("\u666E\u901A") }, { v: 2, t: t("\u9AD8") }, { v: 3, t: t("\u7D27\u6025") }], this.draft.pri || 1, (v) => this.draft.pri = v);
     const whoRowD = row(contentEl, t("\u8D1F\u8D23\u4EBA"));
-    ownerSelect(this.store, whoRowD, this.draft);
+    ownerSelect(this.app, this.store, whoRowD, this.draft);
     const stepRow = row(contentEl, t("\u5B50\u9879"));
     const stepBox = el("div", "tlt-steps in-modal");
     if (!this.task.steps.length) {
@@ -3199,8 +4786,10 @@ var TaskModal = class extends TltModal {
         })();
       };
       const txt = el("span", "tlt-step-t", st.text);
+      txt.title = t("\u70B9\u4E00\u4E0B\u6539\u6587\u5B57");
       txt.onclick = () => this.editStep(txt, i);
-      const del2 = el("button", "tlt-step-del", "\xD7");
+      const del2 = el("button", "tlt-step-del");
+      svgIcon(del2, "close", 11);
       del2.title = t("\u5220\u6389\u8FD9\u6761\u5B50\u9879");
       del2.onclick = () => {
         new ConfirmModal(this.app, {
@@ -3217,6 +4806,12 @@ ${t("\u53EA\u5220\u5B50\u9879\uFF0C\u4EFB\u52A1\u672C\u8EAB\u4E0D\u52A8\u3002")}
         }).open();
       };
       line.append(cb, txt, del2);
+      line.onclick = (ev) => {
+        const el2 = ev.target;
+        if (el2.closest(".tlt-scb") || el2.closest(".tlt-step-del")) return;
+        if (el2.closest(".tlt-step-edit")) return;
+        this.editStep(txt, i);
+      };
       stepBox.appendChild(line);
     });
     const stepAdd = el("input", "tlt-step-add");
@@ -3227,21 +4822,45 @@ ${t("\u53EA\u5220\u5B50\u9879\uFF0C\u4EFB\u52A1\u672C\u8EAB\u4E0D\u52A8\u3002")}
       if (!v) return;
       void (async () => {
         await this.store.addStep(this.task, v);
-        await this.refreshSteps();
+        await this.refreshSteps(true);
       })();
     });
     stepBox.appendChild(stepAdd);
     stepRow.appendChild(stepBox);
+    const noteRow = row(contentEl, t("\u5907\u6CE8"));
+    const noteField = new MarkdownField(this.app, {
+      value: sortNoteLines(this.draft.note),
+      sourcePath: t2.file,
+      placeholder: t("\u5907\u6CE8\uFF08\u53EF\u7559\u7A7A\uFF1B\u6309\u5929\u6761\u76EE\u5199\u6210 `\u65E5\u671F\uFF1A\u5185\u5BB9`\uFF09"),
+      onChange: (v) => {
+        this.draft.note = v;
+      },
+      minHeight: 64
+    });
+    noteRow.appendChild(noteField.el);
     const tlRow = row(contentEl, t("\u65F6\u95F4\u7EBF"));
     const tl = el("div", "tlt-tl");
     const tlItems = [
       [t("\u521B\u5EFA"), this.task.created || t("\u672A\u8BB0\u5F55")],
+      // 排期日和截止日是两回事，两个都写出来，免得看日历的人以为块挂错了日子
+      [t("\u6392\u671F"), this.task.plan ? this.task.plan : t("\u6CA1\u6392\u8FDB\u65F6\u95F4\u8868")],
       [t("\u5B8C\u6210"), this.task.doneAt || t("\u672A\u5B8C\u6210")],
       [t("\u8FDB\u5EA6"), this.task.steps.length ? t("{a}/{b}", { a: this.task.steps.filter((x) => x.done).length, b: this.task.steps.length }) : t("\u65E0\u5B50\u9879")]
     ];
     tlItems.forEach(([k, v]) => {
       const r = el("div", "tlt-tl-r");
       r.append(el("span", "tlt-tl-k", k), el("span", "tlt-tl-v", v));
+      if (k === t("\u5B8C\u6210") && this.task.done) {
+        const fix = el("button", "tlt-btn tiny", "\u270E " + t("\u8865\u6539"));
+        fix.title = t("\u8865\u6539\u5B8C\u6210\u65F6\u95F4\uFF08\u5FD8\u4E86\u6309\u65F6\u52FE\u9009\u65F6\u7528\uFF09");
+        fix.onclick = () => new DoneAtModal(this.app, this.store, this.task, () => {
+          void (async () => {
+            await this.refreshSteps();
+            void this.onChange();
+          })();
+        }).open();
+        r.appendChild(fix);
+      }
       tl.appendChild(r);
     });
     const tlToggle = el("button", "tlt-btn tiny", this.showTimeline ? t("\u6536\u8D77") : t("\u5C55\u5F00"));
@@ -3251,15 +4870,19 @@ ${t("\u53EA\u5220\u5B50\u9879\uFF0C\u4EFB\u52A1\u672C\u8EAB\u4E0D\u52A8\u3002")}
       void this.onOpen();
     };
     if (!this.showTimeline) tl.addClass("tlt-hidden");
-    tlRow.querySelector(".tlt-row-l")?.appendChild(tlToggle);
+    tlRow.parentElement?.querySelector(".tlt-row-l")?.appendChild(tlToggle);
     tlRow.appendChild(tl);
     const foot = el("div", "tlt-m-foot");
     const save = el("button", "tlt-btn pri", t("\u4FDD\u5B58"));
     save.onclick = () => {
       void (async () => {
         const d = this.draft;
+        if (d.start && d.due && d.due < d.start) {
+          d.due = d.start;
+        }
         if (d.due !== t2.due) await this.store.setDue(t2, d.due || "");
         if ((d.start || "") !== (t2.start || "")) await this.store.setStart(t2, d.start || "");
+        if ((d.note || "") !== (t2.note || "")) await this.store.setTaskNote(t2, d.note || "");
         if (d.wl !== t2.wl) await this.store.setField(t2, "wl", d.wl ?? 0);
         if (d.pw !== t2.pw) await this.store.setField(t2, "pw", d.pw ?? "m");
         if (d.pri !== t2.pri) await this.store.setField(t2, "pri", d.pri ?? 1);
@@ -3267,6 +4890,7 @@ ${t("\u53EA\u5220\u5B50\u9879\uFF0C\u4EFB\u52A1\u672C\u8EAB\u4E0D\u52A8\u3002")}
         if ((d.tags || []).join(",") !== (t2.tags || []).join(",")) {
           await this.store.setField(t2, "tags", (d.tags || []).join(", "));
         }
+        if (d.scope !== t2.scope) await this.store.setField(t2, "scope", d.scope);
         if ((d.owners || []).join(",") !== t2.owners.join(",")) {
           await this.store.setField(t2, "owner", (d.owners || []).map((o) => `[[${o}]]`).join(", "));
         }
@@ -3320,16 +4944,33 @@ var LogModal = class extends TltModal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("tlt-modal");
-    contentEl.appendChild(el("div", "tlt-m-title", this.log.title));
+    const taskFile = this.log.taskFile;
+    const task = taskFile ? this.store.tasks.find((x) => x.file === taskFile && x.title === this.log.title) ?? this.store.tasks.find((x) => x.file === taskFile) : void 0;
+    let title = null;
+    if (task) {
+      contentEl.appendChild(el("div", "tlt-log-title-ro", this.log.title));
+      contentEl.appendChild(el("div", "tlt-hint", t("\u4EFB\u52A1\u540D\u8BF7\u5728\u4EFB\u52A1\u8BE6\u60C5\u91CC\u6539\uFF0C\u6539\u5B8C\u8FD9\u91CC\u548C\u65E5\u5386\u4E0A\u7684\u5757\u4F1A\u4E00\u8D77\u66F4\u65B0\u3002")));
+    } else if (taskFile && !task) {
+      contentEl.appendChild(el("div", "tlt-log-title-ro", this.log.title));
+      contentEl.appendChild(el("div", "tlt-hint", t("\u6CA1\u5BF9\u4E0A\u54EA\u6761\u4EFB\u52A1\uFF08\u53EF\u80FD\u6539\u8FC7\u540D\u6216\u642C\u8D70\u4E86\uFF09\uFF0C\u4E0B\u9762\u8BB0\u7684\u5185\u5BB9\u4ECD\u4F1A\u539F\u6837\u4FDD\u7559\u3002")));
+    } else {
+      title = el("input", "tlt-input wide tlt-log-title");
+      title.value = this.log.title;
+      title.placeholder = t("\u8FD9\u6761\u8BB0\u5F55\u53EB\u4EC0\u4E48");
+      contentEl.appendChild(title);
+    }
     contentEl.appendChild(el(
       "div",
       "tlt-m-meta",
-      `${this.log.due} \xB7 ${this.log.st || ""}${this.log.en ? "\u2013" + this.log.en : ""}${this.log.extra ? " \xB7 " + t("\u8BA1\u5212\u5916") : ""}${this.log.project ? " \xB7 " + this.log.project : ""}`
+      `${this.log.due} \xB7 ${this.log.st || ""}${this.log.en ? "\u2013" + this.log.en : ""}${this.log.project ? " \xB7 " + this.log.project : ""}`
     ));
-    const body = el("textarea", "tlt-textarea");
-    body.placeholder = t("\u8C08\u4E86\u4EC0\u4E48 / \u51B3\u5B9A\u4E86\u4EC0\u4E48 / \u4E0B\u4E00\u6B65\uFF08\u4F1A\u5199\u6210\u6587\u4EF6\u91CC\u7684\u5F15\u7528\u5757\uFF09");
-    body.value = this.log.note || "";
-    contentEl.appendChild(body);
+    const bodyField = new MarkdownField(this.app, {
+      value: task ? noteEntryText(task.note || "", this.log.due || "") : this.log.note || "",
+      sourcePath: task ? task.file : this.log.file,
+      placeholder: task ? t("\u8FD9\u4E00\u5929\u505A\u4E86\u4EC0\u4E48\uFF08\u8BB0\u5230\u4EFB\u52A1\u5E95\u4E0B\u8FD9\u4E00\u5929\u7684\u5DE5\u4F5C\u8BB0\u5F55\u91CC\uFF09") : t("\u8C08\u4E86\u4EC0\u4E48 / \u51B3\u5B9A\u4E86\u4EC0\u4E48 / \u4E0B\u4E00\u6B65\uFF08\u4F1A\u5199\u6210\u6587\u4EF6\u91CC\u7684\u5F15\u7528\u5757\uFF09"),
+      minHeight: 74
+    });
+    contentEl.appendChild(bodyField.el);
     const foot = el("div", "tlt-m-foot");
     const del = el("button", "tlt-btn danger", t("\u5220\u9664\u8FD9\u6761\u8BB0\u5F55"));
     del.onclick = () => {
@@ -3349,13 +4990,73 @@ var LogModal = class extends TltModal {
     const ok = el("button", "tlt-btn pri", t("\u4FDD\u5B58"));
     ok.onclick = () => {
       void (async () => {
-        await this.store.updateLogBody(this.log, body.value);
+        if (task) {
+          await this.store.setTaskNoteEntry(task, this.log.due || "", bodyField.value);
+          this.close();
+          void this.onChange();
+          new Notice(t("\u5DF2\u5199\u8FDB\u4EFB\u52A1\u8FD9\u4E00\u5929\u7684\u5DE5\u4F5C\u8BB0\u5F55"));
+          return;
+        }
+        const t2 = title?.value.trim() ?? this.log.title;
+        if (!t2) {
+          new Notice(t("\u6807\u9898\u4E0D\u80FD\u7A7A"));
+          return;
+        }
+        await this.store.updateLog(this.log, { title: t2, body: bodyField.value });
         this.close();
         void this.onChange();
         new Notice(t("\u5DF2\u5199\u56DE\u8BB0\u5F55"));
       })();
     };
     foot.append(del, open, ok);
+    contentEl.appendChild(foot);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var DoneAtModal = class extends TltModal {
+  constructor(app, store, task, onChange) {
+    super(app);
+    this.store = store;
+    this.task = task;
+    this.onChange = onChange;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    contentEl.appendChild(el("div", "tlt-m-title", t("\u6539\u5B8C\u6210\u65F6\u95F4")));
+    contentEl.appendChild(el("div", "tlt-m-meta", this.task.title));
+    contentEl.appendChild(el("div", "tlt-m-meta", t("\u539F\u6765\u8BB0\u7684\u662F {d}\uFF1B\u8FD9\u91CC\u6539\u7684\u662F\u300C\u5B8C\u6210\u65F6\u95F4\u300D\uFF0C\u4EFB\u52A1\u7684\u5B8C\u6210\u72B6\u6001\u4E0D\u52A8\u3002", { d: this.task.doneAt || t("\u672A\u8BB0\u5F55") })));
+    const input = el("input", "tlt-input wide");
+    input.type = "date";
+    input.value = this.task.doneAt || todayISO();
+    input.max = todayISO();
+    contentEl.appendChild(input);
+    const tip = el("div", "tlt-hint", t("\u60F3\u64A4\u9500\u8FD9\u6B21\u4FEE\u6539\uFF1F\u70B9\u300C\u53D6\u6D88\u300D\u5C31\u884C\uFF0C\u6587\u4EF6\u4E0D\u4F1A\u52A8\u3002"));
+    contentEl.appendChild(tip);
+    const foot = el("div", "tlt-m-foot");
+    const cancel = el("button", "tlt-btn", t("\u53D6\u6D88"));
+    cancel.onclick = () => this.close();
+    const ok = el("button", "tlt-btn pri", t("\u786E\u8BA4\u4FEE\u6539"));
+    ok.onclick = () => {
+      void (async () => {
+        const v = input.value;
+        if (!v) {
+          new Notice(t("\u5148\u9009\u4E00\u4E2A\u65E5\u671F"));
+          return;
+        }
+        if (v > todayISO()) {
+          new Notice(t("\u5B8C\u6210\u65F6\u95F4\u4E0D\u80FD\u586B\u5230\u672A\u6765"));
+          return;
+        }
+        await this.store.setDoneAt(this.task, v);
+        this.close();
+        void this.onChange();
+        new Notice(t("\u5B8C\u6210\u65F6\u95F4\u5DF2\u6539\u4E3A {d}", { d: v }));
+      })();
+    };
+    foot.append(cancel, ok);
     contentEl.appendChild(foot);
   }
   onClose() {
@@ -3379,9 +5080,11 @@ var QuickTaskModal = class extends TltModal {
       est: 1,
       pri: 1,
       owners: [],
+      scope: "\u5DE5\u4F5C",
       project: proj,
       milestone: ms,
-      tags: []
+      tags: [],
+      steps: []
     };
   }
   onOpen() {
@@ -3472,10 +5175,11 @@ var QuickTaskModal = class extends TltModal {
     };
     msWrap.append(msSel, msNew);
     msRow.appendChild(msWrap);
+    scopeRow(contentEl, this.draft);
     const tagRow = row(contentEl, t("\u6807\u7B7E"));
     const tagWrap = el("div", "tlt-quick");
     const knownTags = Array.from(new Set(this.store.tasks.flatMap((t2) => t2.tags || [])));
-    const allTags = Array.from(/* @__PURE__ */ new Set(["\u5DE5\u4F5C", "\u4E2A\u4EBA", ...knownTags]));
+    const allTags = Array.from(/* @__PURE__ */ new Set([...knownTags])).filter((x) => x !== "\u5DE5\u4F5C" && x !== "\u4E2A\u4EBA");
     const paintTags = () => {
       tagWrap.empty();
       allTags.forEach((tg) => {
@@ -3516,8 +5220,9 @@ var QuickTaskModal = class extends TltModal {
     due.value = this.draft.due || "";
     due.title = t("\u622A\u6B62");
     due.onchange = () => {
-      this.draft.due = due.value;
+      this.draft.due = due.value || void 0;
     };
+    seedDue(due, start, (v) => this.draft.due = v || void 0);
     dline.append(start, el("span", "tlt-darrow", "\u2192"), due);
     dateRow.appendChild(dline);
     const estRow = row(contentEl, t("\u5DE5\u4F5C\u91CF"));
@@ -3539,10 +5244,85 @@ var QuickTaskModal = class extends TltModal {
     };
     estRow.appendChild(estInput);
     const priRow = row(contentEl, t("\u4F18\u5148\u7EA7"));
-    seg(priRow, [{ v: 0, t: t("\u4F4E") }, { v: 1, t: t("\u666E\u901A") }, { v: 2, t: t("\u9AD8") }, { v: 3, t: t("\u7D27\u6025") }], this.draft.pri, (v) => this.draft.pri = v);
+    seg(priRow, [{ v: 1, t: t("\u666E\u901A") }, { v: 2, t: t("\u9AD8") }, { v: 3, t: t("\u7D27\u6025") }], this.draft.pri || 1, (v) => this.draft.pri = v);
     const whoRow = row(contentEl, t("\u8D1F\u8D23\u4EBA"));
-    if (!this.store.staff.length) whoRow.appendChild(el("div", "tlt-hint", t("\u8FD8\u6CA1\u6709\u4EBA\u5458\u6863\u6848\uFF08\u4EBA\u5458\u9875\u53EF\u4EE5\u65B0\u5EFA\uFF09")));
-    else ownerSelect(this.store, whoRow, this.draft);
+    ownerSelect(this.app, this.store, whoRow, this.draft);
+    const stepRow = row(contentEl, t("\u5B50\u9879"));
+    const stepBox = el("div", "tlt-steps in-modal");
+    const addStep = () => {
+      const input = el("input", "tlt-step-add");
+      input.placeholder = t("\u52A0\u4E00\u6761\u5B50\u9879\uFF0C\u56DE\u8F66");
+      input.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.key === "Process") return;
+        if (e.key !== "Enter") return;
+        const v = input.value.trim();
+        if (!v) return;
+        e.preventDefault();
+        this.draft.steps.push(v);
+        paintSteps();
+        const again = stepBox.querySelector(".tlt-step-add");
+        if (again) again.focus();
+      });
+      return input;
+    };
+    const paintSteps = () => {
+      stepBox.empty();
+      this.draft.steps.forEach((txt, i) => {
+        const line = el("div", "tlt-step draft");
+        line.appendChild(el("span", "tlt-step-no", String(i + 1)));
+        const span = el("span", "tlt-step-t", txt);
+        span.title = t("\u70B9\u4E00\u4E0B\u6539\u6587\u5B57");
+        line.appendChild(span);
+        const del = el("button", "tlt-step-del", "\xD7");
+        del.title = t("\u53BB\u6389\u8FD9\u6761\u5B50\u9879");
+        del.onclick = () => {
+          this.draft.steps.splice(i, 1);
+          paintSteps();
+        };
+        line.appendChild(del);
+        const startEdit = () => {
+          if (line.querySelector(".tlt-step-edit")) return;
+          const input = el("input", "tlt-step-edit");
+          input.value = this.draft.steps[i] ?? "";
+          input.title = t("\u56DE\u8F66\u4FDD\u5B58\uFF0CEsc \u53D6\u6D88");
+          span.replaceWith(input);
+          input.focus();
+          input.select();
+          let done = false;
+          const commit = (save) => {
+            if (done) return;
+            done = true;
+            if (save) {
+              const v = input.value.trim();
+              if (v) this.draft.steps[i] = v;
+            }
+            paintSteps();
+          };
+          input.addEventListener("keydown", (e) => {
+            if (e.isComposing || e.key === "Process") return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit(true);
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              commit(false);
+            }
+          });
+          input.addEventListener("blur", () => commit(true));
+        };
+        span.onclick = startEdit;
+        line.onclick = (ev) => {
+          const el2 = ev.target;
+          if (el2.closest(".tlt-step-del") || el2.closest(".tlt-step-edit")) return;
+          startEdit();
+        };
+        stepBox.appendChild(line);
+      });
+      stepBox.appendChild(addStep());
+    };
+    paintSteps();
+    stepRow.appendChild(stepBox);
     const foot = el("div", "tlt-m-foot");
     const cancel = el("button", "tlt-btn", t("\u53D6\u6D88"));
     cancel.onclick = () => this.close();
@@ -3561,7 +5341,9 @@ var QuickTaskModal = class extends TltModal {
           est: this.draft.est,
           pri: this.draft.pri,
           owners: this.draft.owners,
-          tags: this.draft.tags
+          tags: this.draft.tags,
+          scope: this.draft.scope,
+          steps: this.draft.steps.length ? this.draft.steps.map((text) => ({ text, done: false })) : void 0
         });
         this.close();
         void this.onChange();
@@ -3570,7 +5352,11 @@ var QuickTaskModal = class extends TltModal {
     };
     foot.append(cancel, ok);
     contentEl.appendChild(foot);
-    window.setTimeout(() => title.focus(), 50);
+    window.setTimeout(() => {
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && this.contentEl.contains(ae)) return;
+      title.focus();
+    }, 50);
     title.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) ok.click();
     });
@@ -3591,14 +5377,14 @@ var QuickLogModal = class extends TltModal {
     const { contentEl } = this;
     contentEl.addClass("tlt-modal");
     contentEl.appendChild(el("div", "tlt-m-title", t("\u8BB0\u4E00\u6761 \xB7 {d}", { d: this.date })));
-    contentEl.appendChild(el("div", "tlt-m-meta", t("\u8BB0\u5F55\u662F\u300C\u5B9E\u9645\u53D1\u751F\u300D\u7684\u4E8B\uFF1B\u8BA1\u5212\u5916\u7684\u4E8B\u4E5F\u8BB0\u5728\u8FD9\u91CC")));
+    contentEl.appendChild(el("div", "tlt-m-meta", t("\u8BB0\u5F55\u662F\u300C\u5B9E\u9645\u53D1\u751F\u300D\u7684\u4E8B")));
     const st = el("input", "tlt-input");
     st.type = "time";
     st.value = this.startAt;
     const en = el("input", "tlt-input");
     en.type = "time";
     const [hh, mm] = this.startAt.split(":").map(Number);
-    en.value = minToHHMM(hh * 60 + (mm || 0) + 30);
+    en.value = minToHHMM(Math.min(23 * 60 + 59, hh * 60 + (mm || 0) + 60));
     const times = el("div", "tlt-times");
     times.append(st, el("span", "tlt-dash", "\u2013"), en);
     contentEl.appendChild(times);
@@ -3608,11 +5394,6 @@ var QuickLogModal = class extends TltModal {
     const body = el("textarea", "tlt-textarea");
     body.placeholder = t("\u6B63\u6587\uFF08\u53EF\u7559\u7A7A\uFF09");
     contentEl.appendChild(body);
-    const extra = el("label", "tlt-check");
-    const cb = el("input");
-    cb.type = "checkbox";
-    extra.append(cb, el("span", "", t("\u8BA1\u5212\u5916\uFF08\u4E34\u65F6\u63D2\u5165\uFF09")));
-    contentEl.appendChild(extra);
     const foot = el("div", "tlt-m-foot");
     const ok = el("button", "tlt-btn pri", t("\u8BB0\u5F55"));
     ok.onclick = () => {
@@ -3622,8 +5403,7 @@ var QuickLogModal = class extends TltModal {
           st: st.value,
           en: en.value,
           title: title.value.trim(),
-          body: body.value.trim() || void 0,
-          extra: cb.checked
+          body: body.value.trim() || void 0
         });
         this.close();
         void this.onChange();
@@ -3634,7 +5414,11 @@ var QuickLogModal = class extends TltModal {
     cancel.onclick = () => this.close();
     foot.append(cancel, ok);
     contentEl.appendChild(foot);
-    window.setTimeout(() => title.focus(), 50);
+    window.setTimeout(() => {
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && this.contentEl.contains(ae)) return;
+      title.focus();
+    }, 50);
   }
   onClose() {
     this.contentEl.empty();
@@ -3658,7 +5442,8 @@ var StaffModal = class extends TltModal {
     who.append(el("div", "tlt-staff-name", s.name), el("div", "tlt-staff-role", s.role || t("\u672A\u586B\u5C97\u4F4D")));
     head.append(av, who);
     contentEl.appendChild(head);
-    const sat = saturation(this.store.tasks, s.name, this.store.settings.defaultPeriod, { capacity: s.capacity, days: s.days });
+    const period = this.store.settings.defaultPeriod;
+    const sat = workloadBreakdown(this.store.tasks, s.name, period, { capacity: s.capacity, days: s.days });
     const grid = el("div", "tlt-staff-grid");
     const cell = (label, value) => {
       const c = el("div", "tlt-staff-cell");
@@ -3669,6 +5454,7 @@ var StaffModal = class extends TltModal {
     cell(t("\u5728\u5C97"), t("\u6BCF\u5468 {n} \u5929", { n: s.days }));
     cell(t("\u53EF\u7528"), t("\u6BCF\u6708 {n} \u4EBA\u5929", { n: sat.avail }));
     cell(t("\u5DF2\u6392"), t("{n} \u4EBA\u5929\uFF08{p}%\uFF09", { n: sat.sum, p: sat.pct }));
+    cell(t("\u672C\u5468\u671F\u4EFB\u52A1"), t("{a} \u9879 \xB7 \u5176\u4E2D {b} \u9879\u6CA1\u586B\u5DE5\u4F5C\u91CF", { a: sat.inWin.length, b: sat.noEst.length }));
     contentEl.appendChild(grid);
     const skillRow = el("div", "tlt-staff-line");
     skillRow.appendChild(el("span", "tlt-staff-l", t("\u6280\u80FD")));
@@ -3682,15 +5468,34 @@ var StaffModal = class extends TltModal {
       noteRow.appendChild(el("div", "tlt-staff-note", s.note));
       contentEl.appendChild(noteRow);
     }
-    const tasks = this.store.tasks.filter((t2) => !t2.done && t2.owners.includes(s.name));
+    const tasks = sat.mine.slice().sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
     const listRow = el("div", "tlt-staff-line");
     listRow.appendChild(el("span", "tlt-staff-l", t("\u624B\u4E0A")));
     const ul = el("div", "tlt-staff-tasks");
-    tasks.length ? tasks.slice(0, 6).forEach((t2) => {
-      const r = el("div", "tlt-staff-task");
-      r.append(el("span", "", t2.title), el("span", "tlt-hint", t2.est !== void 0 ? `${t2.est} ${t("\u4EBA\u5929")}` : t2.due || ""));
-      ul.appendChild(r);
-    }) : ul.appendChild(el("div", "tlt-hint", t("\u8FD9\u4E2A\u5468\u671F\u6CA1\u6709\u4EFB\u52A1")));
+    if (tasks.length) {
+      tasks.forEach((t2) => {
+        const r = el("div", "tlt-staff-task click");
+        r.title = t("\u70B9\u51FB\u6253\u5F00\u4EFB\u52A1\u8BE6\u60C5\uFF08\u53EF\u6539\u65E5\u671F / \u8D1F\u8D23\u4EBA / \u5DE5\u4F5C\u91CF / \u5B50\u9879\uFF09");
+        r.append(el("span", "tlt-staff-tt", t2.title));
+        const bits = [];
+        if (t2.due) bits.push(t2.due.slice(5));
+        else bits.push(t("\u6CA1\u6392\u671F"));
+        bits.push(t2.est !== void 0 ? `${t2.est} ${t("\u4EBA\u5929")}` : t("\u6CA1\u4F30"));
+        r.append(el("span", "tlt-hint", bits.join(" \xB7 ")));
+        const pen = el("button", "tlt-row-pen", "\u{1F4DD}");
+        pen.title = t("\u6253\u5F00\u4EFB\u52A1\u8BE6\u60C5");
+        r.appendChild(pen);
+        r.onclick = (ev) => {
+          ev.stopPropagation();
+          new TaskModal(this.app, this.store, t2, () => {
+            void this.onChange?.();
+          }).open();
+        };
+        ul.appendChild(r);
+      });
+    } else {
+      ul.appendChild(el("div", "tlt-hint", t("\u8FD9\u4E2A\u4EBA\u624B\u4E0A\u6CA1\u6709\u672A\u5B8C\u6210\u7684\u4EFB\u52A1")));
+    }
     listRow.appendChild(ul);
     contentEl.appendChild(listRow);
     contentEl.appendChild(el("div", "tlt-hint", t("\u6863\u6848\u6587\u4EF6\uFF1A{p}", { p: s.file })));
@@ -3742,6 +5547,15 @@ var TaskPeekModal = class extends TltModal {
       r.append(el("span", "tlt-peek-k", k), el("span", "tlt-peek-v", v));
       contentEl.appendChild(r);
     });
+    if (t2.note) {
+      contentEl.appendChild(el("div", "tlt-peek-sec", t("\u5907\u6CE8")));
+      const box = el("div", "tlt-peek-note markdown-rendered");
+      contentEl.appendChild(box);
+      const parts = [];
+      parts.push(noteGeneralText(t2.note));
+      splitNoteEntries(t2.note).filter((e) => e.date).forEach((e) => parts.push(`**${e.date}**\uFF1A${e.text}`));
+      void MarkdownRenderer.render(this.app, parts.filter(Boolean).join("\n\n"), box, t2.file, this);
+    }
     const foot = el("div", "tlt-m-foot");
     const open = el("button", "tlt-btn pri", t("\u6253\u5F00\u4EFB\u52A1 \u2192"));
     open.onclick = () => {
@@ -3750,6 +5564,135 @@ var TaskPeekModal = class extends TltModal {
     };
     foot.appendChild(open);
     contentEl.appendChild(foot);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var NoteEntryModal = class extends TltModal {
+  constructor(app, store, task, date, onChange) {
+    super(app);
+    this.store = store;
+    this.task = task;
+    this.date = date;
+    this.onChange = onChange;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    contentEl.appendChild(el("div", "tlt-m-title", t("\u5907\u6CE8 \xB7 {d}", { d: this.date })));
+    contentEl.appendChild(el("div", "tlt-hint", t("\u8BB0\u5728\u8FD9\u4E00\u5929\u540D\u4E0B\uFF1A\u652F\u6301 [[\u53CC\u94FE]] \u4E0E markdown\uFF0C\u53EF\u5199\u591A\u884C\u3002\u6E05\u7A7A\uFF1D\u5220\u6389\u8FD9\u4E00\u5929\u7684\u5907\u6CE8\u3002")));
+    const area = el("textarea", "tlt-input tlt-textarea tlt-note-ta");
+    area.value = noteEntryText(this.task.note || "", this.date);
+    area.placeholder = t("\u4ECA\u5929\u8981\u5E26\u4EC0\u4E48 / \u627E\u8C01 / \u6CE8\u610F\u4EC0\u4E48\u2026");
+    contentEl.appendChild(area);
+    const foot = el("div", "tlt-m-foot");
+    const clear = el("button", "tlt-btn danger", t("\u6E05\u7A7A\u8FD9\u5929"));
+    clear.onclick = () => {
+      void (async () => {
+        await this.store.setTaskNoteEntry(this.task, this.date, "");
+        this.close();
+        void this.onChange();
+        new Notice(t("\u5DF2\u6E05\u7A7A {d} \u7684\u5907\u6CE8", { d: this.date }));
+      })();
+    };
+    const save = el("button", "tlt-btn pri", t("\u4FDD\u5B58"));
+    save.onclick = () => {
+      void (async () => {
+        await this.store.setTaskNoteEntry(this.task, this.date, area.value);
+        this.close();
+        void this.onChange();
+        new Notice(t("\u5DF2\u5199\u8FDB {d} \u7684\u5907\u6CE8", { d: this.date }));
+      })();
+    };
+    foot.append(clear, save);
+    contentEl.appendChild(foot);
+    window.setTimeout(() => area.focus(), 40);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var MilestoneModal = class extends TltModal {
+  constructor(app, store, info) {
+    super(app);
+    this.store = store;
+    this.info = info;
+    this.onRenamed = info.onRenamed || (() => {
+    });
+    this.onChanged = info.onChanged || (() => {
+    });
+    this.onDeleted = info.onDeleted || (() => {
+    });
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    this.modalEl?.addClass("tlt-wide");
+    const m = this.info;
+    const done = m.tasks.filter((t2) => t2.done).length;
+    contentEl.appendChild(el("div", "tlt-m-title", t("\u91CC\u7A0B\u7891")));
+    contentEl.appendChild(el(
+      "div",
+      "tlt-m-meta",
+      t("{p} \xB7 {a}/{b} \u6761\u4EFB\u52A1\u5B8C\u6210", { p: m.project, a: done, b: m.tasks.length })
+    ));
+    const lab = el("div", "tlt-m-field");
+    lab.appendChild(el("div", "tlt-m-label", t("\u540D\u79F0")));
+    const name = el("input", "tlt-input");
+    name.value = m.name;
+    lab.appendChild(name);
+    contentEl.appendChild(lab);
+    const foot = el("div", "tlt-m-foot");
+    const del = el("button", "tlt-btn danger", t("\u5220\u9664\u91CC\u7A0B\u7891"));
+    del.dataset.msdel = `${m.project}::${m.name}`;
+    del.onclick = () => {
+      new ConfirmModal(this.app, {
+        title: t("\u5220\u9664\u91CC\u7A0B\u7891\uFF1A{n}", { n: m.name }),
+        body: t("\u53EA\u5220\u300C{n}\u300D\u8FD9\u4E00\u8282\uFF1B\u91CC\u9762\u7684 {c} \u6761\u4EFB\u52A1\u4E00\u4E2A\u90FD\u4E0D\u4F1A\u5220\uFF0C\n\u5B83\u4EEC\u4F1A\u53D8\u6210\u300C\u4E0D\u5F52\u91CC\u7A0B\u7891\u300D\uFF08\u7559\u5728\u540C\u4E00\u4E2A\u9879\u76EE\u6587\u4EF6\u91CC\uFF09\u3002", { n: m.name, c: m.tasks.length }),
+        ok: t("\u5220\u9664\u91CC\u7A0B\u7891")
+      }, async (yes) => {
+        if (!yes) return;
+        const ok = await this.store.deleteMilestone(m.project, m.name);
+        this.close();
+        if (!ok) {
+          new Notice(t("\u6CA1\u5220\u6210\uFF1A\u6CA1\u627E\u5230\u8FD9\u4E2A\u91CC\u7A0B\u7891\u6240\u5728\u7684\u5C0F\u8282"));
+          return;
+        }
+        await this.store.load();
+        this.onDeleted();
+        new Notice(t("\u5DF2\u5220\u9664\u91CC\u7A0B\u7891\uFF0C{c} \u6761\u4EFB\u52A1\u5DF2\u53D8\u6210\u300C\u4E0D\u5F52\u91CC\u7A0B\u7891\u300D", { c: m.tasks.length }), 3500);
+      }).open();
+    };
+    const save = el("button", "tlt-btn", t("\u4FDD\u5B58"));
+    save.onclick = () => {
+      void (async () => {
+        const next = name.value.trim();
+        if (!next) {
+          new Notice(t("\u540D\u5B57\u4E0D\u80FD\u662F\u7A7A\u7684"));
+          return;
+        }
+        if (next === m.name) {
+          this.close();
+          return;
+        }
+        const ok = await this.store.renameMilestone(m.project, m.name, next);
+        if (!ok) {
+          new Notice(t("\u6CA1\u6539\u6210\uFF1A\u540C\u540D\u5DF2\u5B58\u5728\uFF0C\u6216\u539F\u6765\u7684\u5C0F\u8282\u5DF2\u4E0D\u5728"));
+          return;
+        }
+        await this.store.load();
+        this.close();
+        this.onRenamed(next);
+        this.onChanged();
+        new Notice(t("\u5DF2\u91CD\u547D\u540D\u4E3A\uFF1A{n}", { n: next }), 3e3);
+      })();
+    };
+    const close = el("button", "tlt-btn", t("\u5173\u95ED"));
+    close.onclick = () => this.close();
+    foot.append(del, save, close);
+    contentEl.appendChild(foot);
+    window.setTimeout(() => name.focus(), 40);
   }
   onClose() {
     this.contentEl.empty();
@@ -3853,6 +5796,7 @@ var AddStaffModal = class extends TltModal {
     contentEl.appendChild(foot);
     window.setTimeout(() => name.focus(), 50);
     name.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
       if (e.key === "Enter") ok.click();
     });
   }
@@ -3888,6 +5832,7 @@ var IdeaModal = class extends TltModal {
         x.onclick = () => {
           tags = tags.filter((t2) => t2 !== tg);
           paint();
+          paintLib();
         };
         chip.appendChild(x);
         tagWrap.appendChild(chip);
@@ -3903,6 +5848,7 @@ var IdeaModal = class extends TltModal {
           if (!this.store.tags.includes(v)) await this.store.addTag(v);
           e.target.value = "";
           paint();
+          paintLib();
           tagWrap.querySelector(".tlt-tagin")?.focus();
         })();
       };
@@ -3939,7 +5885,8 @@ var IdeaModal = class extends TltModal {
         };
         lib.appendChild(one);
       });
-      const plus = el("span", "tlt-taglib-i plus", "\uFF0B");
+      const plus = el("span", "tlt-taglib-i plus");
+      svgIcon(plus, "plus", 12);
       plus.onclick = () => {
         new PromptModal(this.app, t("\u65B0\u5EFA\u6807\u7B7E"), t("\u6807\u7B7E\u540D"), async (v) => {
           const name = v.trim().replace(/^#/, "");
@@ -3952,11 +5899,14 @@ var IdeaModal = class extends TltModal {
     };
     paintLib();
     contentEl.appendChild(lib);
-    contentEl.appendChild(el("div", "tlt-field-label", t("\u4E3A\u4EC0\u4E48\u505A / \u600E\u4E48\u9A8C\u8BC1")));
-    const body = el("textarea", "tlt-textarea tall");
-    body.placeholder = t("\u503C\u5F97\u505A\u7684\u7406\u7531\u3001\u53EF\u80FD\u7684\u9A8C\u8BC1\u65B9\u5F0F\uFF08\u53EF\u4EE5\u7559\u7A7A\uFF09");
-    body.value = this.idea?.body || "";
-    contentEl.appendChild(body);
+    const bodyField = new MarkdownField(this.app, {
+      value: this.idea?.body || "",
+      sourcePath: this.idea?.file || this.store.settings.ideasFile,
+      label: t("\u4E3A\u4EC0\u4E48\u505A / \u600E\u4E48\u9A8C\u8BC1"),
+      placeholder: t("\u503C\u5F97\u505A\u7684\u7406\u7531\u3001\u53EF\u80FD\u7684\u9A8C\u8BC1\u65B9\u5F0F\uFF08\u53EF\u4EE5\u7559\u7A7A\uFF09"),
+      minHeight: 120
+    });
+    contentEl.appendChild(bodyField.el);
     const foot = el("div", "tlt-m-foot");
     if (!isNew) {
       const del = el("button", "tlt-btn danger", t("\u5220\u9664"));
@@ -3981,7 +5931,7 @@ var IdeaModal = class extends TltModal {
           new Notice(t("\u5148\u5199\u4E00\u53E5\u8BDD"));
           return;
         }
-        const bd = body.value.trim();
+        const bd = bodyField.value.trim();
         if (this.idea) {
           this.idea.title = t2;
           this.idea.tags = tags;
@@ -3997,7 +5947,35 @@ var IdeaModal = class extends TltModal {
     };
     foot.append(cancel, ok);
     contentEl.appendChild(foot);
-    window.setTimeout(() => title.focus(), 50);
+    const editing = this.idea;
+    if (editing) {
+      const toTask = el("button", "tlt-btn", t("\u8F6C\u4E3A\u4EFB\u52A1\u2026"));
+      toTask.title = t("\u628A\u8FD9\u53E5\u8BDD\u5EFA\u6210\u4E00\u6761\u4EFB\u52A1\uFF08\u6807\u7B7E\u4E00\u8D77\u5E26\u8FC7\u53BB\uFF09");
+      toTask.onclick = () => {
+        void (async () => {
+          const t2 = title.value.trim();
+          if (!t2) {
+            new Notice(t("\u5148\u5199\u4E00\u53E5\u8BDD"));
+            return;
+          }
+          editing.title = t2;
+          editing.tags = tags;
+          editing.body = bodyField.value.trim();
+          await this.store.updateIdea(editing);
+          this.close();
+          void this.onChange();
+          new QuickTaskModal(this.app, this.store, () => {
+            void this.store.load();
+          }, { title: t2 }).open();
+        })();
+      };
+      foot.insertBefore(toTask, cancel);
+    }
+    window.setTimeout(() => {
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && this.contentEl.contains(ae)) return;
+      title.focus();
+    }, 50);
   }
   onClose() {
     this.contentEl.empty();
@@ -4171,6 +6149,31 @@ var MsgModal = class extends TltModal {
     if (m.state === "ended") left.appendChild(el("span", "tlt-srcbadge off", t("\u5DF2\u7ED3\u675F")));
     foot.appendChild(left);
     if (writable) {
+      const del = el("button", "tlt-btn danger", t("\u5220\u9664\u8FD9\u6761\u6D88\u606F"));
+      del.onclick = () => {
+        const published = !!(this.store.settings.feedIds || {})[m.feed];
+        new ConfirmModal(this.app, {
+          title: t("\u5220\u9664\u8FD9\u6761\u6D88\u606F"),
+          body: published ? t("\u5220\u5B8C\u4F1A\u628A\u8FD9\u4EFD\u6700\u65B0\u6E05\u5355\u63A8\u9001\u5230\u53D1\u5E03\u670D\u52A1\uFF0C\u8BA2\u9605\u8005\u4E0B\u6B21\u540C\u6B65\u5C31\u770B\u4E0D\u5230\u5B83\u4E86\u3002") : t("\u53EA\u5220\u672C\u5730\u6587\u4EF6\u91CC\u7684\u8FD9\u4E00\u6761\uFF08\u542B\u5B83\u7684\u6B63\u6587\uFF09\u3002"),
+          danger: true
+        }, async (yes) => {
+          if (!yes) return;
+          this.close();
+          void this.onChange();
+          try {
+            const r = await this.store.deleteMessage(m.feed, m);
+            if (!r.ok) new Notice(t("\u6CA1\u627E\u5230\u8FD9\u6761\u6D88\u606F\uFF0C\u6587\u4EF6\u53EF\u80FD\u521A\u88AB\u6539\u8FC7"));
+            else new Notice(r.pushed ? t("\u5DF2\u5220\u9664\uFF0C\u5E76\u5DF2\u63A8\u9001\u5230\u53D1\u5E03\u670D\u52A1") : t("\u5DF2\u5220\u9664\uFF08\u4E0B\u6B21\u63A8\u9001\u65F6\u540C\u6B65\uFF09"), 3e3);
+          } catch (e) {
+            console.error("TLT: \u5220\u9664\u6D88\u606F\u5931\u8D25", e);
+            new Notice(t("\u5220\u9664\u6CA1\u6210\u529F\uFF0C\u770B\u770B\u63A7\u5236\u53F0\u91CC\u7684\u62A5\u9519"));
+          } finally {
+            void this.onChange();
+          }
+        }).open();
+      };
+      foot.appendChild(del);
+      foot.appendChild(el("span", "tlt-spacer"));
       const edit = el("button", "tlt-btn", t("\u7F16\u8F91"));
       edit.onclick = () => {
         this.editing = true;
@@ -4188,17 +6191,6 @@ var MsgModal = class extends TltModal {
         })();
       };
       foot.appendChild(stateBtn);
-    }
-    if (feed?.personal) {
-      const pub = el("button", "tlt-btn", t("\u53D1\u5E03\u4E3A\u6D88\u606F\u6E90\u2026"));
-      pub.title = t("\u628A\u8FD9\u6761\u6D88\u606F\u5355\u72EC\u53D1\u5E03\u6210\u4E00\u4E2A\u522B\u4EBA\u80FD\u8BA2\u9605\u7684\u6E90");
-      pub.onclick = () => {
-        this.close();
-        if (feed) new PublishPersonalModal(this.app, this.store, feed, m, () => {
-          void this.onChange();
-        }).open();
-      };
-      foot.appendChild(pub);
     }
     const toTask = el("button", "tlt-btn pri", t("\u8F6C\u4E3A\u4EFB\u52A1\u2026"));
     toTask.onclick = () => {
@@ -4251,86 +6243,6 @@ var MsgModal = class extends TltModal {
     this.contentEl.empty();
   }
 };
-var PublishPersonalModal = class extends TltModal {
-  constructor(app, store, from, msg, onDone, plugin) {
-    super(app);
-    this.store = store;
-    this.from = from;
-    this.msg = msg;
-    this.onDone = onDone;
-    this.plugin = plugin;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("tlt-modal");
-    contentEl.appendChild(el("div", "tlt-m-title", t("\u53D1\u5E03\u4E3A\u6D88\u606F\u6E90")));
-    contentEl.appendChild(el("div", "tlt-m-meta", t("\u628A\u300C{t}\u300D\u653E\u8FDB\u4E00\u4E2A\u65B0\u6E90\uFF0C\u522B\u4EBA\u8BA2\u9605\u8FD9\u4E2A\u6E90\u5C31\u80FD\u6536\u5230\u3002", { t: this.msg.title })));
-    const idIn = el("input", "tlt-input wide");
-    idIn.placeholder = t("\u6E90 ID\uFF08\u82F1\u6587/\u6570\u5B57\u6700\u7A33\uFF0C\u4F5C\u4E3A ?ID=\uFF09");
-    idIn.value = "my-feed";
-    contentEl.appendChild(idIn);
-    const nameIn = el("input", "tlt-input wide");
-    nameIn.placeholder = t("\u6E90\u540D\u79F0\uFF08\u663E\u793A\u7528\uFF09");
-    nameIn.value = t("\u6211\u7684\u65B0\u6E90");
-    contentEl.appendChild(nameIn);
-    contentEl.appendChild(el("div", "tlt-hint", t("ID \u5C31\u662F\u8BA2\u9605\u5730\u5740\u91CC\u7684 ?id=\uFF0C\u5EFA\u597D\u540E\u522B\u6539\u3002")));
-    const foot = el("div", "tlt-m-foot");
-    const cancel = el("button", "tlt-btn", t("\u53D6\u6D88"));
-    cancel.onclick = () => this.close();
-    const ok = el("button", "tlt-btn pri", t("\u521B\u5EFA\u5E76\u653E\u5165"));
-    ok.onclick = () => {
-      void (async () => {
-        const id = idIn.value.trim();
-        const name = nameIn.value.trim() || id;
-        if (!id) {
-          new Notice(t("\u5148\u5199\u6E90 ID"));
-          return;
-        }
-        const hub = this.plugin?.hubState().publish || "";
-        if (this.plugin) {
-          if (!hub) {
-            new Notice(t("\u8FD8\u6CA1\u586B\u53D1\u5E03\u670D\u52A1\u5730\u5740\uFF08\u8BBE\u7F6E \u2192 \u6D88\u606F\u670D\u52A1\uFF09"));
-            return;
-          }
-          if (!await this.plugin.pingHub("publish")) return;
-        }
-        const r = await this.store.createFeed(id, name);
-        if (!r.ok) {
-          new Notice(t("\u540C\u540D\u6E90\u5DF2\u5B58\u5728\uFF0C\u6362\u4E2A ID"));
-          return;
-        }
-        await this.store.addMessage(id, {
-          title: this.msg.title,
-          date: this.msg.date,
-          kind: this.msg.kind,
-          place: this.msg.place,
-          body: this.msg.body
-        });
-        await this.store.setMsgState(this.from.id, this.msg, "ended");
-        let pushed = 0;
-        let pushErr = "";
-        if (this.plugin && hub) {
-          await this.store.load();
-          const feed = this.store.feeds.find((f) => f.id === id);
-          try {
-            if (feed) pushed = (await this.store.publishFeed(feed, hub, id)).count ?? 0;
-          } catch (e) {
-            pushErr = errMsg(e);
-          }
-        }
-        this.close();
-        void this.onDone();
-        new Notice(pushErr ? t("\u6E90\u5DF2\u5EFA\u597D\uFF0C\u4F46\u63A8\u9001\u5931\u8D25\uFF1A{msg}\uFF08\u53EF\u5728\u53F3\u680F\u300C\u624B\u52A8\u63A8\u9001\u300D\u91CD\u8BD5\uFF09", { msg: pushErr }) : t("\u5DF2\u53D1\u5E03\u5E76\u63A8\u9001\u300C{name}\u300D\xB7 {n} \u6761", { name, n: pushed }), 8e3);
-      })();
-    };
-    foot.append(cancel, ok);
-    contentEl.appendChild(foot);
-    window.setTimeout(() => idIn.focus(), 50);
-  }
-  onClose() {
-    this.contentEl.empty();
-  }
-};
 var TagEditModal = class extends TltModal {
   constructor(app, store, name, onDone) {
     super(app);
@@ -4342,7 +6254,7 @@ var TagEditModal = class extends TltModal {
     const { contentEl } = this;
     contentEl.addClass("tlt-modal");
     contentEl.appendChild(el("div", "tlt-m-title", t("\u7F16\u8F91\u6807\u7B7E")));
-    contentEl.appendChild(el("div", "tlt-m-meta", t("\u6539\u540D\u4F1A\u540C\u65F6\u66F4\u65B0 {n} \u6761\u968F\u624B\u8BB0\u3002", { n: this.store.ideas.filter((i) => (i.tags || []).includes(this.name)).length })));
+    contentEl.appendChild(el("div", "tlt-m-meta", t("\u6539\u540D\u4F1A\u540C\u65F6\u66F4\u65B0 {n} \u6761\u968F\u624B\u8BB0\u3002", { n: this.store.ideas.filter((i) => ideaFilterTags(i).includes(this.name)).length })));
     const input = el("input", "tlt-input wide");
     input.value = this.name;
     contentEl.appendChild(input);
@@ -4383,6 +6295,62 @@ var TagEditModal = class extends TltModal {
     this.contentEl.empty();
   }
 };
+var BlockWhenModal = class extends TltModal {
+  constructor(app, title, initial, onSave) {
+    super(app);
+    this.title = title;
+    this.initial = initial;
+    this.onSave = onSave;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    contentEl.appendChild(el("div", "tlt-m-title", this.title));
+    const row2 = (label, type, value) => {
+      const w = el("div", "tlt-m-whenrow");
+      w.appendChild(el("span", "tlt-m-whenlabel", label));
+      const input = el("input", "tlt-input");
+      input.type = type;
+      input.value = value;
+      w.appendChild(input);
+      contentEl.appendChild(w);
+      return input;
+    };
+    const dayIn = row2(t("\u65E5\u671F"), "date", this.initial.day);
+    const stIn = row2(t("\u5F00\u59CB"), "time", this.initial.st || "09:00");
+    const enIn = row2(t("\u7ED3\u675F"), "time", this.initial.en || "10:00");
+    const hint = el("div", "tlt-m-hint", t("\u65E5\u671F\uFF1D\u8FD9\u6761\u65E5\u7A0B\u6392\u5728\u54EA\u5929\uFF1B\u5F00\u59CB / \u7ED3\u675F\uFF1D\u5F53\u5929\u7684\u65F6\u95F4\u6BB5\u3002"));
+    contentEl.appendChild(hint);
+    const foot = el("div", "tlt-m-foot");
+    const cancel = el("button", "tlt-btn", t("\u53D6\u6D88"));
+    cancel.onclick = () => this.close();
+    const ok = el("button", "tlt-btn pri", t("\u4FDD\u5B58"));
+    ok.onclick = () => {
+      const day = dayIn.value.trim();
+      const st = stIn.value.trim(), en = enIn.value.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+        new Notice(t("\u65E5\u671F\u8981\u50CF 2026-11-11"));
+        return;
+      }
+      if (!/^\d{2}:\d{2}$/.test(st) || !/^\d{2}:\d{2}$/.test(en)) {
+        new Notice(t("\u65F6\u95F4\u8981\u50CF 09:30"));
+        return;
+      }
+      if (hhmmToMin(en) <= hhmmToMin(st)) {
+        new Notice(t("\u7ED3\u675F\u8981\u665A\u4E8E\u5F00\u59CB"));
+        return;
+      }
+      this.close();
+      void this.onSave(day, st, en);
+    };
+    foot.append(cancel, ok);
+    contentEl.appendChild(foot);
+    window.setTimeout(() => dayIn.focus(), 50);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
 var PromptModal = class extends TltModal {
   constructor(app, title, label, onSubmit, initial = "") {
     super(app);
@@ -4411,6 +6379,7 @@ var PromptModal = class extends TltModal {
     foot.append(cancel, ok);
     contentEl.appendChild(foot);
     input.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
       if (e.key === "Enter") {
         e.preventDefault();
         ok.click();
@@ -4420,6 +6389,95 @@ var PromptModal = class extends TltModal {
       input.focus();
       input.select();
     }, 50);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+
+// src/views/picker.ts
+var PickerModal = class extends TltModal {
+  constructor(app, title, items, placeholder, onPick) {
+    super(app);
+    this.cursor = 0;
+    this.shown = [];
+    this.title = title;
+    this.items = items;
+    this.placeholder = placeholder;
+    this.onPick = onPick;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    contentEl.appendChild(el("div", "tlt-m-title", this.title));
+    const input = el("input", "tlt-input wide tlt-picksearch");
+    input.placeholder = this.placeholder || t("\u8F93\u5165\u5173\u952E\u5B57\u8FC7\u6EE4");
+    this.inputEl = input;
+    contentEl.appendChild(input);
+    const list = el("div", "tlt-picklist big");
+    this.listEl = list;
+    contentEl.appendChild(list);
+    const hint = el("div", "tlt-hint", t("\u2191\u2193 \u9009\u62E9 \xB7 \u56DE\u8F66\u786E\u8BA4 \xB7 Esc \u53D6\u6D88"));
+    contentEl.appendChild(hint);
+    input.oninput = () => {
+      this.cursor = 0;
+      this.draw();
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.move(1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.move(-1);
+      } else if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        this.commit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.finish(null);
+      }
+    });
+    this.draw();
+    window.setTimeout(() => input.focus(), 40);
+  }
+  move(d) {
+    if (!this.shown.length) return;
+    this.cursor = (this.cursor + d + this.shown.length) % this.shown.length;
+    this.draw();
+  }
+  commit() {
+    const it = this.shown[this.cursor];
+    if (!it) return;
+    this.finish(it.value);
+  }
+  finish(v) {
+    this.close();
+    void this.onPick(v);
+  }
+  draw() {
+    const q = this.inputEl.value.trim().toLowerCase();
+    this.shown = !q ? this.items : this.items.filter((i) => `${i.label} ${i.hint || ""}`.toLowerCase().includes(q));
+    if (this.cursor >= this.shown.length) this.cursor = Math.max(0, this.shown.length - 1);
+    this.listEl.empty();
+    if (!this.shown.length) {
+      this.listEl.appendChild(el("div", "tlt-hint", t("\u6CA1\u6709\u5339\u914D\u9879")));
+      return;
+    }
+    this.shown.forEach((it, idx) => {
+      const r = el("div", "tlt-pickrow" + (idx === this.cursor ? " on" : ""));
+      r.appendChild(el("span", "tlt-pickname", it.label));
+      if (it.hint) r.appendChild(el("span", "tlt-pickrole", it.hint));
+      r.onclick = () => this.finish(it.value);
+      r.onmouseenter = () => {
+        this.cursor = idx;
+        this.mark();
+      };
+      this.listEl.appendChild(r);
+    });
+  }
+  mark() {
+    Array.from(this.listEl.children).forEach((c, i) => c.classList.toggle("on", i === this.cursor));
   }
   onClose() {
     this.contentEl.empty();
@@ -4480,16 +6538,6 @@ ${file.path} \u2192 ${store.archiveDir()}/${file.name}`,
   })();
 }
 
-// src/views/dom.ts
-function setSvgMarkup(svg, markup) {
-  const doc = new DOMParser().parseFromString(
-    `<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`,
-    "image/svg+xml"
-  );
-  const nodes = Array.from(doc.documentElement.childNodes).map((node) => svg.ownerDocument.importNode(node, true));
-  svg.replaceChildren(...nodes);
-}
-
 // src/views/messages.ts
 var VIEW_TYPE_MESSAGES = "tlt-messages";
 async function remoteHasFeed(hub, id) {
@@ -4514,6 +6562,8 @@ var MessagesView = class _MessagesView extends ItemView {
     this.filter = "all";
     this.range = "all";
     this.mode = "card";
+    /** 时间排序：desc＝新→旧（默认），asc＝旧→新 */
+    this.sortDir = "desc";
     /** 横轴时间线：窗口跨度（天）与中心（相对今天的偏移） */
     this.tlSpan = 33;
     this.tlCenter = 13.5;
@@ -4528,7 +6578,12 @@ var MessagesView = class _MessagesView extends ItemView {
     if (this.app.workspace.getActiveViewOfType(_MessagesView) !== this) return;
     if (document.querySelector(".modal-container")) return;
     const ae = document.activeElement;
-    if (ae && this.contentEl.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
+    if (ae && this.contentEl.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) {
+      ae.blur();
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
     this.contentEl.querySelectorAll(".tlt-pickpop:not(.tlt-hidden)").forEach((pop) => pop.addClass("tlt-hidden"));
     ev.preventDefault();
     ev.stopPropagation();
@@ -4550,7 +6605,7 @@ var MessagesView = class _MessagesView extends ItemView {
     return t("\u6D88\u606F\u4E2D\u5FC3");
   }
   getIcon() {
-    return "rss";
+    return "tlt-messages";
   }
   async onOpen() {
     this.registerDomEvent(window, "keydown", (ev) => this.guardEscape(ev), true);
@@ -4571,6 +6626,21 @@ var MessagesView = class _MessagesView extends ItemView {
     } catch (e) {
       console.error("TLT: \u8F7D\u5165\u6570\u636E\u5931\u8D25", e);
     }
+  }
+  /** 新建一个个人消息源（发布之后原来那个就搬走了，得能再建） */
+  promptNewFeed() {
+    new PromptModal(this.app, t("\u65B0\u5EFA\u6D88\u606F\u6E90"), t("\u6E90\u540D\u79F0\uFF08\u4F1A\u5EFA\u4E00\u4E2A feeds/<\u540D\u5B57>.md\uFF0C\u53EA\u6709\u81EA\u5DF1\u770B\uFF09"), async (name) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const ok = await this.store.createPersonalFeed(clean);
+      if (!ok) {
+        new Notice(t("\u6CA1\u5EFA\u6210\uFF1A\u8FD9\u4E2A\u540D\u5B57\u7684\u6E90\u5DF2\u7ECF\u6709\u4E86"));
+        return;
+      }
+      await this.store.load();
+      await this.render();
+      new Notice(t("\u5DF2\u65B0\u5EFA\u6D88\u606F\u6E90\uFF1A{n}", { n: clean }));
+    }).open();
   }
   msgs() {
     return this.store.feeds.flatMap((f) => f.items);
@@ -4636,7 +6706,18 @@ var MessagesView = class _MessagesView extends ItemView {
     const personal = this.store.feeds.filter((f) => f.personal);
     const mine = this.store.feeds.filter((f) => f.mine && !f.personal);
     const subs = this.store.feeds.filter((f) => !f.mine && !f.personal);
-    r.appendChild(el("div", "tlt-fgrp", t("\u4E2A\u4EBA")));
+    const pgrp = el("div", "tlt-fgrp");
+    pgrp.appendChild(el("span", "", t("\u4E2A\u4EBA")));
+    const addFeed = el("button", "tlt-fgrp-add");
+    svgIcon(addFeed, "plus", 13);
+    addFeed.title = t("\u65B0\u5EFA\u6D88\u606F\u6E90");
+    addFeed.dataset.newfeed = "1";
+    addFeed.onclick = (ev) => {
+      ev.stopPropagation();
+      this.promptNewFeed();
+    };
+    pgrp.appendChild(addFeed);
+    r.appendChild(pgrp);
     personal.forEach((f) => r.appendChild(this.railRow(f)));
     r.appendChild(el("div", "tlt-fgrp", t("\u6211\u53D1\u5E03\u7684")));
     mine.forEach((f) => r.appendChild(this.railRow(f)));
@@ -4697,6 +6778,20 @@ var MessagesView = class _MessagesView extends ItemView {
     dg.appendChild(range);
     t1.appendChild(dg);
     t1.appendChild(el("span", "tlt-spacer"));
+    const sdg = el("div", "tlt-tgrp");
+    const ssg = el("div", "tlt-seg");
+    [["desc", t("\u65F6\u95F4 \u2193")], ["asc", t("\u65F6\u95F4 \u2191")]].forEach(([v, t3]) => {
+      const b = el("button", "tlt-seg-b" + (this.sortDir === v ? " on" : ""), t3);
+      b.dataset.msgsort = v;
+      b.onclick = () => {
+        this.sortDir = v;
+        void this.render();
+      };
+      ssg.appendChild(b);
+    });
+    sdg.appendChild(ssg);
+    t1.appendChild(sdg);
+    t1.appendChild(el("span", "tlt-spacer2"));
     const today = el("button", "tlt-tlink", t("\u56DE\u5230\u4ECA\u5929"));
     today.onclick = () => this.jumpToday();
     t1.appendChild(today);
@@ -4715,7 +6810,11 @@ var MessagesView = class _MessagesView extends ItemView {
     ];
     const cur = MODES.find(([v]) => v === this.mode) ?? MODES[0];
     const viewBtn = el("button", "tlt-btn tlt-viewbtn");
-    viewBtn.append(el("span", "tlt-viewbtn-i", "\u25A4"), el("span", "", t(cur[1])), el("span", "tlt-viewbtn-c", "\u2304"));
+    const vIco = el("span", "tlt-viewbtn-i");
+    svgIcon(vIco, "list", 13);
+    const vCar = el("span", "tlt-viewbtn-c");
+    svgIcon(vCar, "chev-d", 12);
+    viewBtn.append(vIco, el("span", "", t(cur[1])), vCar);
     viewBtn.onclick = () => {
       popMenu(viewBtn, MODES.map(([v, label]) => ({
         label: (v === this.mode ? "\u2713 " : "   ") + t(label),
@@ -4913,12 +7012,14 @@ var MessagesView = class _MessagesView extends ItemView {
     const all = this.msgs().filter((x) => !this.selected.size || this.selected.has(x.feed));
     const [y, mo] = this.heatMonth.split("-").map(Number);
     const head = el("div", "tlt-heat-h");
-    const prev = el("button", "tlt-tlink", "\u2039");
+    const prev = el("button", "tlt-tlink");
+    svgIcon(prev, "chev-l", 12);
     prev.onclick = () => {
       this.heatMonth = this.shiftMonth(-1);
       void this.render();
     };
-    const next = el("button", "tlt-tlink", "\u203A");
+    const next = el("button", "tlt-tlink");
+    svgIcon(next, "chev-r", 12);
     next.onclick = () => {
       this.heatMonth = this.shiftMonth(1);
       void this.render();
@@ -5056,7 +7157,11 @@ var MessagesView = class _MessagesView extends ItemView {
       const body = el("div", "tlt-sbody");
       const nh = el("div", "tlt-nh");
       nh.append(el("span", "tlt-nm", x.title));
-      if (x.star) nh.appendChild(el("span", "tlt-sk", "\u2605"));
+      if (x.star) {
+        const sk = el("span", "tlt-sk");
+        svgIcon(sk, "star", 11);
+        nh.appendChild(sk);
+      }
       body.appendChild(nh);
       body.appendChild(el(
         "div",
@@ -5095,7 +7200,7 @@ var MessagesView = class _MessagesView extends ItemView {
   }
   visible() {
     const { from, to } = this.bounds();
-    return this.msgs().filter((x) => this.filter === "star" ? x.star : this.filter === "unread" ? !x.read_ : true).filter((x) => !this.selected.size || this.selected.has(x.feed)).filter((x) => !this.q || x.title.includes(this.q) || (x.body || "").includes(this.q) || (x.place || "").includes(this.q)).filter((x) => x.date >= from && x.date <= to).sort((a, b) => a.date.localeCompare(b.date));
+    return this.msgs().filter((x) => this.filter === "star" ? x.star : this.filter === "unread" ? !x.read_ : true).filter((x) => !this.selected.size || this.selected.has(x.feed)).filter((x) => !this.q || x.title.includes(this.q) || (x.body || "").includes(this.q) || (x.place || "").includes(this.q)).filter((x) => x.date >= from && x.date <= to).sort((a, b) => this.sortDir === "desc" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
   }
   /** 回到今天：找得到就滚过去，找不到就把范围放宽再滚 */
   jumpToday() {
@@ -5120,7 +7225,8 @@ var MessagesView = class _MessagesView extends ItemView {
       if (f) {
         const tw = el("div", "tlt-d-titlewrap");
         const tEl = el("div", "tlt-d-title", f.name);
-        const pen = el("button", "tlt-rename", "\u270E");
+        const pen = el("button", "tlt-rename");
+        svgIcon(pen, "pen", 12);
         pen.title = f.remote ? t("\u8BBE\u7F6E\u522B\u540D\uFF08\u53EA\u6539\u4F60\u770B\u5230\u7684\u540D\u79F0\uFF09") : t("\u6539\u6E90\u540D\u79F0");
         pen.onclick = () => {
           const inp = el("input", "tlt-input");
@@ -5142,8 +7248,19 @@ var MessagesView = class _MessagesView extends ItemView {
               await this.refresh();
             })();
           };
+          let composing = false;
+          inp.addEventListener("compositionstart", () => {
+            composing = true;
+          });
+          inp.addEventListener("compositionend", () => {
+            composing = false;
+          });
           inp.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") commit();
+            if (e.isComposing || composing || e.key === "Process") return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit();
+            }
             if (e.key === "Escape") void this.render();
           });
           inp.addEventListener("blur", commit);
@@ -5160,7 +7277,7 @@ var MessagesView = class _MessagesView extends ItemView {
         }
         const act = el("div", "tlt-d-act");
         if (f.personal) {
-          s.appendChild(el("div", "tlt-d-body", t("\u65B0\u6D88\u606F\u9ED8\u8BA4\u8FDB\u8FD9\u91CC\uFF0C\u53EA\u6709\u81EA\u5DF1\u770B\u3002\u70B9\u5F00\u67D0\u6761\u8349\u7A3F\u53EF\u4EE5\u300C\u53D1\u5E03\u4E3A\u6D88\u606F\u6E90\u300D\u3002")));
+          s.appendChild(el("div", "tlt-d-body", t("\u65B0\u6D88\u606F\u9ED8\u8BA4\u8FDB\u8FD9\u91CC\uFF0C\u53EA\u6709\u81EA\u5DF1\u770B\u3002\u8981\u628A\u6574\u4EFD\u6E90\u53D1\u51FA\u53BB\uFF0C\u7528\u4E0A\u9762\u7684\u300C\u53D1\u5E03\u6D88\u606F\u6E90\u2026\u300D\u3002")));
           const n = el("button", "tlt-btn pri", t("\u65B0\u5EFA\u6D88\u606F\u5230\u8FD9\u4E2A\u6E90"));
           n.onclick = () => new ComposeModal(this.app, this.store, () => this.refresh(), f.id).open();
           act.appendChild(n);
@@ -5168,10 +7285,34 @@ var MessagesView = class _MessagesView extends ItemView {
           pub.title = t("\u628A\u8FD9\u91CC\u7684\u8349\u7A3F\u53D8\u6210\u4E00\u4E2A\u522B\u4EBA\u80FD\u8BA2\u9605\u7684\u6E90");
           pub.onclick = () => new PublishFeedModal(this.app, this.store, this.plugin, f, () => this.refresh()).open();
           act.appendChild(pub);
+          const del = el("button", "tlt-btn danger", t("\u5220\u9664\u6D88\u606F\u6E90"));
+          del.title = t("\u5220\u6389\u8FD9\u4E2A\u6E90\uFF08\u8FDB\u56DE\u6536\u7AD9\uFF0C\u53EF\u6062\u590D\uFF09\uFF1B\u91CC\u9762\u7684\u6D88\u606F\u4E00\u8D77\u8D70");
+          del.onclick = () => {
+            new ConfirmModal(this.app, {
+              title: t("\u5220\u9664\u6D88\u606F\u6E90"),
+              body: t("\u300C{n}\u300D\u91CC\u7684 {c} \u6761\u6D88\u606F\u4F1A\u4E00\u8D77\u8FDB\u56DE\u6536\u7AD9\uFF08\u53EF\u6062\u590D\uFF09\u3002", { n: f.name, c: this.store.feedItemCount(f) }),
+              ok: t("\u5220\u9664")
+            }, async (ok) => {
+              if (!ok) return;
+              const r = await this.store.removeFeed(f);
+              if (!r.ok) {
+                new Notice(r.reason === "mine" ? t("\u53D1\u5E03\u8FC7\u7684\u6E90\u8981\u5148\u300C\u53D6\u6D88\u53D1\u5E03\u300D\uFF0C\u56DE\u5230\u4E2A\u4EBA\u540E\u624D\u80FD\u5220") : t("\u8BA2\u9605\u6765\u7684\u6E90\u8BF7\u7528\u300C\u53D6\u6D88\u8BA2\u9605\u300D"));
+                return;
+              }
+              this.selected.delete(f.id);
+              await this.store.load();
+              await this.refresh();
+              new Notice(t("\u5DF2\u5220\u9664\u6D88\u606F\u6E90\u300C{n}\u300D\uFF08\u5728\u56DE\u6536\u7AD9\u91CC\uFF09", { n: f.name }));
+            }).open();
+          };
+          act.appendChild(del);
         } else if (f.mine) {
-          const st = this.plugin.hubState();
+          const hub = f.hub || this.cfg.lastHub || "";
           const pid = (this.cfg.feedIds || {})[f.id] || f.id;
-          const url = `${st.publish}/feed?id=${encodeURIComponent(pid)}`;
+          const url = hub ? `${hub}/feed?id=${encodeURIComponent(pid)}` : "";
+          if (!hub) {
+            s.appendChild(el("div", "tlt-hint", t("\u8FD8\u6CA1\u8BB0\u4F4F\u53D1\u5E03\u670D\u52A1\u5730\u5740\uFF1A\u5728\u300C\u53D1\u5E03\u6D88\u606F\u6E90\u2026\u300D\u91CC\u586B\u4E00\u6B21\uFF08\u6216\u5148\u624B\u52A8\u63A8\u4E00\u6B21\uFF09\uFF0C\u5730\u5740\u5C31\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002")));
+          }
           const urow = el("div", "tlt-urrow");
           const uin = el("input", "tlt-input tlt-input-url");
           uin.readOnly = true;
@@ -5201,7 +7342,7 @@ var MessagesView = class _MessagesView extends ItemView {
               try {
                 const clean = await this.store.ensureCleanPublishId(f);
                 if (clean.changed) new Notice(t("\u8BA2\u9605\u5730\u5740\u5DF2\u6362\u6210\u65B0\u7684\u77ED ID\uFF1A{id}", { id: clean.id }), 5e3);
-                const r = await this.store.publishFeed(f, st.publish, clean.id);
+                const r = await this.store.publishFeed(f, hub, clean.id);
                 new Notice(t("\u5DF2\u63A8\u9001 {n} \u6761", { n: r.count }));
               } catch (e) {
                 new Notice(t("\u63A8\u9001\u5931\u8D25\uFF1A") + errMsg(e));
@@ -5211,13 +7352,14 @@ var MessagesView = class _MessagesView extends ItemView {
           const unpub = el("button", "tlt-btn danger", t("\u53D6\u6D88\u53D1\u5E03"));
           unpub.onclick = () => {
             void (async () => {
+              let serverGone = false;
               try {
-                await this.store.unpublishFeed(pid, st.publish);
+                serverGone = await this.store.unpublishFeed(pid, hub);
               } catch {
               }
               if (!Store.isCleanId(pid)) {
                 try {
-                  await this.store.unpublishFeed(f.id, st.publish);
+                  await this.store.unpublishFeed(f.id, hub);
                 } catch {
                 }
               }
@@ -5227,17 +7369,36 @@ var MessagesView = class _MessagesView extends ItemView {
               if (back < 0) new Notice(t("\u5E76\u56DE\u4E2A\u4EBA\u5931\u8D25\uFF0C\u6E90\u6587\u4EF6\u5DF2\u4FDD\u7559\uFF0C\u7A0D\u540E\u518D\u8BD5"));
               else if (!back) new Notice(t("\u5DF2\u53D6\u6D88\u53D1\u5E03\uFF0C\u8FD9\u4E2A\u6E90\u539F\u6837\u56DE\u5230\u300C\u4E2A\u4EBA\u300D"));
               else new Notice(t("\u5DF2\u53D6\u6D88\u53D1\u5E03\uFF0C{n} \u6761\u5E76\u56DE\u300C\u4E2A\u4EBA\u300D\uFF08\u539F\u6765\u90A3\u4E2A\u4E2A\u4EBA\u6E90\u91CC\u5DF2\u6709\u5185\u5BB9\uFF09", { n: back }));
+              if (!serverGone) new Notice(t("\u670D\u52A1\u7AEF\u90A3\u6761\u8FD8\u6CA1\u5220\u6389\uFF08\u670D\u52A1\u8FDE\u4E0D\u4E0A\uFF09\uFF1A\u8BA2\u9605\u8FC7\u7684\u4EBA\u6682\u65F6\u8FD8\u80FD\u62C9\u5230\u65E7\u5185\u5BB9\uFF0C\u7B49\u8FDE\u4E0A\u540E\u518D\u70B9\u4E00\u6B21\u300C\u53D6\u6D88\u53D1\u5E03\u300D\u5373\u53EF"), 7e3);
             })();
           };
           act.append(push, unpub);
         } else {
-          const st = this.plugin.hubState();
           if (f.remote) s.appendChild(el("div", "tlt-d-body", f.remote));
+          const syncOne = el("button", "tlt-btn pri", t("\u7ACB\u5373\u540C\u6B65"));
+          syncOne.dataset.syncnow = f.id;
+          syncOne.onclick = () => {
+            void (async () => {
+              const btn = syncOne;
+              btn.disabled = true;
+              btn.setText(t("\u540C\u6B65\u4E2D\u2026"));
+              try {
+                const r = await this.store.syncSubscriptions(f.remote || "");
+                await this.store.load();
+                await this.refresh();
+                new Notice(t("\u5DF2\u540C\u6B65\u300C{n}\u300D\uFF1A\u65B0\u589E {a} \xB7 \u66F4\u65B0 {b}", { n: f.name, a: r.added, b: r.updated }), 3e3);
+              } catch (e) {
+                btn.disabled = false;
+                btn.setText(t("\u7ACB\u5373\u540C\u6B65"));
+                new Notice(t("\u540C\u6B65\u5931\u8D25\uFF08\u670D\u52A1\u8FDE\u4E0D\u4E0A\uFF1F\uFF09\uFF1A{e}", { e: String(e).slice(0, 80) }), 6e3);
+              }
+            })();
+          };
           const un = el("button", "tlt-btn danger", t("\u53D6\u6D88\u8BA2\u9605"));
           un.onclick = () => {
             void (async () => {
               try {
-                await this.store.unsubscribeRemote(st.sync, f.remote || "");
+                await this.store.forgetSub(f.remote || "");
               } catch {
               }
               this.selected.delete(f.id);
@@ -5246,7 +7407,7 @@ var MessagesView = class _MessagesView extends ItemView {
               new Notice(gone ? t("\u5DF2\u53D6\u6D88\u8BA2\u9605\u300C{n}\u300D\uFF0C\u672C\u5730\u6587\u4EF6\u5DF2\u8FDB\u56DE\u6536\u7AD9", { n: f.name }) : t("\u5DF2\u53D6\u6D88\u8BA2\u9605\u300C{n}\u300D", { n: f.name }));
             })();
           };
-          act.appendChild(un);
+          act.append(syncOne, un);
         }
         s.appendChild(act);
         s.appendChild(el("div", "tlt-hint", t("\u5DE6\u680F\u53EF\u591A\u9009\u6E90\u6765\u8FC7\u6EE4\u65F6\u95F4\u7EBF\uFF1B\u8FD9\u91CC\u53EA\u7BA1\u7406\u5F53\u524D\u8FD9\u4E00\u4E2A\u6E90\u3002")));
@@ -5296,8 +7457,7 @@ var MessagesView = class _MessagesView extends ItemView {
       d.append(el("span", "tlt-hub-l", label), el("code", "", value));
       return d;
     };
-    box.appendChild(row2(t("\u53D1\u5E03"), st.publish));
-    box.appendChild(row2(t("\u62C9\u53D6"), st.sync));
+    if (this.cfg.lastHub) box.appendChild(row2(t("\u53D1\u5E03\u5230"), this.cfg.lastHub));
     box.appendChild(el(
       "div",
       "tlt-hub-note",
@@ -5310,7 +7470,7 @@ var MessagesView = class _MessagesView extends ItemView {
     sync.onclick = () => {
       void (async () => {
         try {
-          const r = await this.store.pullFromHub(st.sync);
+          const r = await this.store.syncSubscriptions();
           const stamp = (/* @__PURE__ */ new Date()).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
           this.plugin.setHubState({ lastSync: stamp, lastResult: t("\u65B0\u589E {n} \u6761", { n: r.added }), lastError: "" });
           await this.refresh();
@@ -5323,7 +7483,7 @@ var MessagesView = class _MessagesView extends ItemView {
     btns.append(push, sync);
     box.appendChild(btns);
     const input = el("input", "tlt-input");
-    input.placeholder = t("\u8BA2\u9605\u5730\u5740\uFF08\u53EF\u7C98\u8D34 @URL:\u2026\uFF09");
+    input.placeholder = t("\u8BA2\u9605\u5730\u5740\uFF08\u5BF9\u65B9\u7ED9\u7684\u5B8C\u6574\u5730\u5740\uFF0C\u4F8B\u5982 http://192.168.1.10:8787/feed?id=\u2026\uFF09");
     box.appendChild(input);
     const sub = el("button", "tlt-btn", t("\u8BA2\u9605\u8FD9\u4E2A\u6E90"));
     sub.onclick = () => {
@@ -5334,7 +7494,7 @@ var MessagesView = class _MessagesView extends ItemView {
           return;
         }
         try {
-          const r = await this.store.subscribeRemote(st.sync, url);
+          const r = await this.store.subscribeRemote(url);
           if (r.reason === "self") {
             new Notice(t("\u8FD9\u662F\u4F60\u81EA\u5DF1\u53D1\u5E03\u7684\u6E90\uFF0C\u4E0D\u9700\u8981\u8BA2\u9605"));
             return;
@@ -5345,9 +7505,8 @@ var MessagesView = class _MessagesView extends ItemView {
             return;
           }
           input.value = "";
-          const p = await this.store.pullFromHub(st.sync);
           await this.refresh();
-          new Notice(t("\u5DF2\u8BA2\u9605\u5E76\u540C\u6B65 {n} \u6761", { n: p.added }));
+          new Notice(t("\u5DF2\u8BA2\u9605\u5E76\u540C\u6B65 {n} \u6761", { n: r.count }));
         } catch (e) {
           new Notice(t("\u8BA2\u9605\u5931\u8D25\uFF1A") + errMsg(e));
         }
@@ -5375,6 +7534,13 @@ var PublishFeedModal = class extends TltModal {
       t("\u628A\u300C{n}\u300D\u91CC\u7684\u8349\u7A3F\u53D8\u6210\u4E00\u4E2A\u522B\u4EBA\u80FD\u8BA2\u9605\u7684\u6E90\uFF1B\u53D1\u5E03\u540E\u5B83\u4F1A\u51FA\u73B0\u5728\u300C\u6211\u53D1\u5E03\u7684\u300D\u91CC\u3002", { n: this.from.name })
     ));
     contentEl.appendChild(el("div", "tlt-m-meta", t("\u6E90\u540D\u79F0\uFF1A{n}", { n: this.from.name })));
+    const hubRow = el("div", "tlt-row");
+    hubRow.appendChild(el("span", "tlt-row-l", t("\u53D1\u5E03\u670D\u52A1")));
+    const hubIn = el("input", "tlt-input");
+    hubIn.placeholder = t("http://192.168.1.10:8787\uFF08\u586B\u4E00\u6B21\u5C31\u8BB0\u4F4F\uFF09");
+    hubIn.value = this.from.hub || this.plugin.settings.lastHub || "";
+    hubRow.appendChild(hubIn);
+    contentEl.appendChild(hubRow);
     const descRow = el("div", "tlt-row");
     descRow.appendChild(el("span", "tlt-row-l", t("\u8BF4\u660E")));
     const descIn = el("input", "tlt-input");
@@ -5393,16 +7559,18 @@ var PublishFeedModal = class extends TltModal {
     ok.onclick = () => {
       void (async () => {
         const name = this.from.name;
-        const hub = this.plugin.hubState().publish;
+        const hub = hubIn.value.trim().replace(/\/$/, "");
         if (!hub) {
-          new Notice(t("\u8FD8\u6CA1\u586B\u53D1\u5E03\u670D\u52A1\u5730\u5740\uFF08\u8BBE\u7F6E \u2192 \u6D88\u606F\u670D\u52A1\uFF09"));
+          new Notice(t("\u586B\u4E00\u4E0B\u53D1\u5E03\u670D\u52A1\u5730\u5740\uFF08\u4F8B\u5982 http://192.168.1.10:8787\uFF09"));
+          hubIn.focus();
           return;
         }
-        if (!await this.plugin.pingHub("publish")) return;
+        if (!await this.plugin.pingHubUrl(hub)) return;
         try {
           const r = await this.store.publishSource(this.from, {
             name,
-            desc: descIn.value.trim()
+            desc: descIn.value.trim(),
+            hub
           });
           if (!r.ok) {
             new Notice(t("\u53D1\u5E03\u5931\u8D25\uFF1A\u540D\u79F0\u7A7A\u7740"));
@@ -5411,6 +7579,7 @@ var PublishFeedModal = class extends TltModal {
           await this.store.load();
           const feed = this.store.feeds.find((f) => f.id === r.id || f.file === r.path);
           if (!feed) throw new Error(t("\u53D1\u5E03\u540E\u6CA1\u8BFB\u56DE\u8FD9\u4E2A\u6E90"));
+          await this.store.setFeedHub(feed, hub);
           const pushed = await this.store.publishFeed(feed, hub, r.id);
           const okRemote = await remoteHasFeed(hub, r.id);
           this.close();
@@ -5553,19 +7722,145 @@ var PublishModal = class extends TltModal {
 };
 
 // src/actions.ts
+async function pickProject(app, store, title) {
+  const files = store.projectFiles();
+  if (!files.length) {
+    new Notice(t("\u4EFB\u52A1\u76EE\u5F55\u91CC\u8FD8\u6CA1\u6709\u9879\u76EE\uFF0C\u5148\u7528\u300C\u65B0\u5EFA\u9879\u76EE\u300D\u5EFA\u4E00\u4E2A"));
+    return null;
+  }
+  const items = [];
+  for (const f of files) {
+    const rows = await store.projectTaskLines(f);
+    const undone = rows.filter((r) => !r.done).length;
+    items.push({
+      label: f.basename,
+      hint: rows.length ? `${t("\u672A\u5B8C\u6210")} ${undone} / ${t("\u5171")} ${rows.length}` : t("\u8FD8\u6CA1\u6709\u4EFB\u52A1"),
+      value: f
+    });
+  }
+  return new Promise((resolve) => {
+    new PickerModal(app, title, items, t("\u8F93\u5165\u9879\u76EE\u540D\u8FC7\u6EE4"), (v) => {
+      resolve(v);
+    }).open();
+  });
+}
 function newProjectFlow(app, store, refresh) {
   new NewProjectModal(app, store, refresh).open();
+}
+async function newMilestoneFlow(app, store, refresh) {
+  const file = await pickProject(app, store, t("\u7ED9\u54EA\u4E2A\u9879\u76EE\u52A0\u91CC\u7A0B\u7891"));
+  if (!file) return;
+  new PromptModal(app, t("\u65B0\u5EFA\u91CC\u7A0B\u7891"), t("\u91CC\u7A0B\u7891\u540D\uFF08\u9879\u76EE\u6587\u4EF6\u91CC\u7684 ## \u5C0F\u8282\uFF09"), async (name) => {
+    const ok = await store.addMilestone(file.basename, name);
+    if (!ok) {
+      new Notice(t("\u6CA1\u52A0\u6210\uFF1A\u540D\u5B57\u7A7A\u4E86\uFF0C\u6216\u8005\u8FD9\u4E2A\u91CC\u7A0B\u7891\u5DF2\u7ECF\u5728\u4E86"));
+      return;
+    }
+    await store.load();
+    await refresh();
+    new Notice(t("\u5DF2\u5728 {p} \u52A0\u4E86\u91CC\u7A0B\u7891\uFF1A{n}", { p: file.basename, n: name }));
+  }).open();
 }
 
 // src/views/workbench.ts
 var VIEW_TYPE_WORKBENCH = "tlt-workbench";
-var DAY_FROM = 7 * 60;
-var DAY_TO = 23 * 60;
-var HOUR_PX = 62;
-var periodLabel = (p) => ({ w: t("\u672C\u5468"), m: t("\u672C\u6708"), q: t("\u672C\u5B63\u5EA6") })[p];
+var BLK_PALETTE = ["#5B6CFF", "#4FB59A", "#8B7CF6", "#D9A05F", "#D9755C", "#7C8BA1", "#B58BC4"];
+function panelIcon() {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.35");
+  svg.setAttribute("stroke-linecap", "round");
+  const rect = document.createElementNS(NS, "rect");
+  rect.setAttribute("x", "1.7");
+  rect.setAttribute("y", "2.7");
+  rect.setAttribute("width", "12.6");
+  rect.setAttribute("height", "10.6");
+  rect.setAttribute("rx", "2.4");
+  const divider = document.createElementNS(NS, "line");
+  divider.setAttribute("x1", "10.4");
+  divider.setAttribute("y1", "2.7");
+  divider.setAttribute("x2", "10.4");
+  divider.setAttribute("y2", "13.3");
+  svg.append(rect, divider);
+  for (const y of ["6.1", "8.6"]) {
+    const tick = document.createElementNS(NS, "line");
+    tick.setAttribute("x1", "11.7");
+    tick.setAttribute("y1", y);
+    tick.setAttribute("x2", "12.9");
+    tick.setAttribute("y2", y);
+    svg.appendChild(tick);
+  }
+  return svg;
+}
+var DAY_FROM = 0;
+var DAY_TO = 24 * 60;
+var HOUR_PX = 84;
+var DAY_END_WRITE = 23 * 60 + 59;
+var WEEK_FOCUS_MIN = 8 * 60 + 30;
+var GUTTER = 52;
+var RIGHT_PAD = 8;
+var WEEK_HOUR = 64;
+var HOUR_css = () => WEEK_HOUR;
+function dayOfBlock(t2) {
+  if (t2.plan) return t2.plan;
+  if (t2.done && t2.doneAt) return t2.doneAt;
+  return t2.due || "";
+}
+function sortLabel(k) {
+  return { name: t("\u540D\u79F0"), created: t("\u521B\u5EFA\u65F6\u95F4"), due: t("\u622A\u6B62\u65F6\u95F4"), progress: t("\u5B8C\u6210\u8FDB\u5EA6"), pri: t("\u4F18\u5148\u7EA7") }[k];
+}
 var kindLabel = (k) => ({ ask: t("\u8981\u6C42"), event: t("\u6D3B\u52A8"), risk: t("\u98CE\u9669"), note: t("\u901A\u77E5") })[k] || k;
 var KIND_COLOR2 = { ask: "#8B7CF6", event: "#4FB59A", risk: "#D98B5F", note: "#7C8BA1" };
 var weekday2 = (i) => [t("\u65E5"), t("\u4E00"), t("\u4E8C"), t("\u4E09"), t("\u56DB"), t("\u4E94"), t("\u516D")][i] || "";
+function isoWeek(isoDate) {
+  const d = D(isoDate);
+  const t2 = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t2.getUTCDay() || 7;
+  t2.setUTCDate(t2.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(t2.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t2.getTime() - yearStart.getTime()) / 864e5 + 1) / 7);
+}
+function weekStartOf(isoDate, start) {
+  const d = D(isoDate);
+  const back = (d.getDay() - start + 7) % 7;
+  return addDays(isoDate, -back);
+}
+function weekDays(isoDate, start) {
+  const first = weekStartOf(isoDate, start);
+  return Array.from({ length: 7 }, (_, i) => addDays(first, i));
+}
+function monthGrid(isoDate, start) {
+  const d = D(isoDate);
+  const first = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  const gridStart = weekStartOf(first, start);
+  return Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+}
+function dayDiff(a, b) {
+  return Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+}
+function stateBarOf(t2) {
+  const st = taskState(t2);
+  if (st === "done") return null;
+  const bar = el("i", "tlt-sbar " + st);
+  const word = st === "todo" ? t("\u672A\u5F00\u59CB") : st === "late" ? t("\u903E\u671F") : st === "unscheduled" ? t("\u5F85\u6392\u671F") : t("\u8FDB\u884C\u4E2D");
+  bar.title = word;
+  return bar;
+}
+function stateLabel(t2) {
+  const st = taskState(t2);
+  return st === "todo" ? t("\u672A\u5F00\u59CB") : st === "late" ? t("\u903E\u671F") : st === "unscheduled" ? t("\u5F85\u6392\u671F") : st === "running" ? t("\u8FDB\u884C\u4E2D") : "";
+}
+function taskRowSplit(list) {
+  const started = [], notStarted = [];
+  list.forEach((t2) => (taskState(t2) === "todo" ? notStarted : started).push(t2));
+  return started.length && notStarted.length ? { started, notStarted } : null;
+}
+var byStartThenName = (x, y) => (x.start || "9999-99-99").localeCompare(y.start || "9999-99-99") || x.title.localeCompare(y.title, "zh");
 var escapeXml2 = (s) => s.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" })[c]);
 var labelWidth = (s) => Array.from(s).reduce((w, ch) => w + (/[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 10 : 5.8), 0);
 var PROJ_COLORS = ["#5B6CFF", "#F0C24B", "#27C1A3", "#B57BFF", "#F2994A", "#FF7A9C", "#5FD6B4", "#7C8BA1"];
@@ -5574,6 +7869,8 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     super(leaf);
     this.tab = "today";
     this.viewDate = todayISO();
+    /** 日历的档位：日 / 周 / 月 / 年 */
+    this.calView = "d";
     this.proj = null;
     this.q = "";
     this.expanded = /* @__PURE__ */ new Set();
@@ -5583,14 +7880,49 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     /** 日历时间轴滚到哪了（按日期记）：同一天重渲要保住，换天才自动定位 */
     this.dayScroll = null;
     this.renderedDay = "";
+    /** 上一屏"确实画过周视图"的日期（重渲恢复位置要用，不能用日视图的 renderedDay 顶替） */
+    this.renderedWeek = "";
+    /** 当前断点档位（见 measureTier） */
+    this.tier = "wide";
+    /** 用户在哪一档手动改过收栏（那一档就不再自动收） */
+    this.manualSide = null;
+    this.manualRail = null;
     /** 最后点过的里程碑：新建任务时默认落在它下面 */
     this.msSel = null;
     this.expandedSteps = /* @__PURE__ */ new Set();
     this.taskTag = null;
+    /** 人员视图的时间窗口：本月 / 下个月 / 全部 */
+    this.staffDim = "m";
+    /** 概览面板点进来的快捷筛选（任务侧）：late 逾期 / noowner 未指派 / nodue 未排期 / urgent 紧急 */
+    this.quick = null;
+    /** 概览面板点进来的快捷筛选（人员侧）：busy 饱和 / idle 空闲 */
+    this.staffOnly = null;
     this.starZoom = 1;
     this.scrollToMin = null;
+    /** 日历里"待居中到视口 42%"的时刻（分钟）；应用一次就清掉 */
+    this.focusPending = null;
+    /** 「这天要做的」展开到哪一天（按日期记：换天就收回折叠） */
+    this.unsMoreFor = "";
+    /** 分钟级心跳：日视图里"现在"那条线要自己走，不能等切视图才刷新 */
+    this.nowTimer = null;
+    /** 上次心跳时认为是"今天"的那天，用来发现跨天 */
+    this.nowDay = "";
+    /** "定位到现在"重试次数：容器还没真实高度时不能写 scrollTop，等它稳 */
+    this.focusTries = 0;
+    /** 定位方式：false＝把目标时刻放到视口 42% 处（居中偏上）；true＝让目标时刻**贴着视口顶部** */
+    this.focusTop = false;
+    /** 消息中心浮层是否展开（纯界面状态，不落盘） */
+    this.msgsOpen = false;
+    /** 上一次自动居中的"视图+日期"，用来判断这次要不要重新居中 */
+    this.calFocusKey = "";
+    /** 周视图同一天重渲时恢复的滚动位置（上一屏还是周视图才作数） */
+    this.weekScroll = null;
+    /** 日历搜索跳转后要高亮的那个块（按标题找） */
+    this.flashTitle = null;
     this.ideaTags = /* @__PURE__ */ new Set();
     this.starPan = { x: 0, y: 0 };
+    this.ro = null;
+    this.roRaf = 0;
     this.plugin = plugin;
     this.period = plugin.settings.defaultPeriod;
   }
@@ -5607,8 +7939,66 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   get sideOff() {
     return !!this.cfg.sideCollapsed;
   }
+  /* ---------------- 断点档位（宽 / 中 / 窄 / 手机） ----------------
+   * 判断依据是**这个视图容器**有多宽，不是窗口——Obsidian 自己的左右侧栏占多少，只有容器知道。
+   * 每档的默认收栏策略：中档收消息栏、窄档再收左栏、手机档全收（点左上角/右上角唤出抽屉）。
+   * 用户在某一档手动展开过，那一档就不再自动收（不跟人抢）。
+   */
+  measureTier() {
+    const w = this.contentEl.clientWidth || 1200;
+    const mobile = document.body.classList.contains("is-mobile");
+    if (w < 620) return "phone";
+    if (mobile && w < 900) return "phone";
+    if (w < 840) return "narrow";
+    if (w < 1120) return "mid";
+    return "wide";
+  }
+  /** 按当前宽度决定收栏策略；返回是否有变化（渲染开头调用，避免渲染完再改引起抖动） */
+  applyTier() {
+    const t2 = this.measureTier();
+    this.tier = t2;
+    this.contentEl.dataset.tier = t2;
+    const wantSideCollapsed = t2 === "phone";
+    const wantRailCollapsed = t2 === "phone";
+    if (this.manualSide !== t2 && !!this.cfg.sideCollapsed !== wantSideCollapsed) this.cfg.sideCollapsed = wantSideCollapsed;
+    if (this.manualRail !== t2 && !!this.cfg.railCollapsed !== wantRailCollapsed) this.cfg.railCollapsed = wantRailCollapsed;
+  }
   get railOff() {
     return !!this.cfg.railCollapsed;
+  }
+  /** 每 30 秒走一次：日视图（今天）里把"现在"那条线挪到当下的位置；跨天则整页重画 */
+  startNowTicker() {
+    if (this.nowTimer !== null) return;
+    this.nowDay = todayISO();
+    this.nowTimer = window.setInterval(() => {
+      this.tickNow();
+    }, 3e4);
+  }
+  /**
+   * 心跳一次。`at` 只给测试用；正常走系统时间。
+   * 只动"现在"那条线：不重画整个日历，也不会把用户正在看的滚动位置拽走。
+   */
+  tickNow(at) {
+    const now = at ?? /* @__PURE__ */ new Date();
+    const nm = now.getHours() * 60 + now.getMinutes();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const crossed = this.nowDay !== "" && day !== this.nowDay;
+    this.nowDay = day;
+    if (this.tab !== "today") return;
+    if (crossed) {
+      if (this.calView === "d" && this.viewDate !== day) this.viewDate = day;
+      void this.render();
+      return;
+    }
+    if (this.calView !== "d" || this.viewDate !== day) return;
+    const line = this.contentEl.querySelector(".tlt-now");
+    if (!line) {
+      void this.render();
+      return;
+    }
+    line.style.top = `${(nm - DAY_FROM) / 60 * HOUR_PX}px`;
+    const b = line.querySelector("b");
+    if (b) b.setText(t("\u73B0\u5728 {t}", { t: minToHHMM(nm) }));
   }
   getViewType() {
     return VIEW_TYPE_WORKBENCH;
@@ -5617,7 +8007,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     return t("\u65F6\u95F4\u7EBF\u5DE5\u4F5C\u53F0");
   }
   getIcon() {
-    return "activity";
+    return "tlt-timeline";
   }
   /** 只在自己这个视图是活动叶子时生效；弹窗开着、或焦点在输入框里就交给它们自己处理 */
   guardEscape(ev) {
@@ -5625,25 +8015,71 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     if (this.app.workspace.getActiveViewOfType(_WorkbenchView) !== this) return;
     if (document.querySelector(".modal-container")) return;
     const ae = document.activeElement;
-    if (ae && this.contentEl.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
+    if (ae && this.contentEl.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) {
+      if (ae.instanceOf(HTMLInputElement) && ae.dataset.search === "1") {
+        if (this.q) {
+          this.q = "";
+          ae.value = "";
+          ae.blur();
+          void this.render();
+        } else ae.blur();
+      } else ae.blur();
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
     this.contentEl.querySelectorAll(".tlt-pickpop:not(.tlt-hidden)").forEach((pop) => pop.addClass("tlt-hidden"));
     ev.preventDefault();
     ev.stopPropagation();
+  }
+  /** 视图区域尺寸一变（插件刚装完/刚更新、叶子刚开、拖分隔条）就重算高度并补做一次定位 */
+  onViewSized() {
+    if (this.roRaf) return;
+    this.roRaf = window.requestAnimationFrame(() => {
+      this.roRaf = 0;
+      try {
+        this.fitCalendarHeight();
+      } catch {
+      }
+      this.reapplyStoredScroll();
+      this.applyCalendarFocus();
+    });
   }
   async onOpen() {
     this.registerDomEvent(window, "keydown", (ev) => this.guardEscape(ev), true);
     this.contentEl.addEventListener("click", (ev) => {
       void this.onClick(ev);
     });
+    this.contentEl.addEventListener("pointerdown", (ev) => {
+      if (!this.msgsOpen) return;
+      const t2 = ev.target;
+      if (!t2) return;
+      if (t2.closest(".tlt-msgs-float") || t2.closest("[data-msgs]")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      void this.closeMsgs();
+    }, true);
     await this.ensureData();
+    if (typeof ResizeObserver !== "undefined") {
+      this.ro = new ResizeObserver(() => this.onViewSized());
+      this.ro.observe(this.contentEl);
+    }
     await this.render();
+    this.startNowTicker();
   }
   async onClose() {
+    this.ro?.disconnect();
+    this.ro = null;
+    if (this.nowTimer !== null) {
+      window.clearInterval(this.nowTimer);
+      this.nowTimer = null;
+    }
     this.contentEl.empty();
   }
   async refresh() {
     await this.ensureData(true);
     await this.render();
+    this.startNowTicker();
   }
   /**
    * 视图可能比插件先就绪（重启时 Obsidian 会恢复上次打开的标签页），
@@ -5661,11 +8097,24 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   }
   /* ================= 渲染 ================= */
   async render() {
+    const st0 = this.plugin?.store;
+    if (st0?.loading && !(st0.tasks || []).length) return;
     const root = this.contentEl;
     const prevScroll = root.querySelector(".tlt-work")?.scrollTop || 0;
     const prevSide = root.querySelector(".tlt-side-scroll")?.scrollTop || 0;
     const prevGrid = root.querySelector(".tlt-daygrid");
-    if (prevGrid && this.renderedDay) this.dayScroll = { day: this.renderedDay, top: prevGrid.scrollTop };
+    if (prevGrid && this.renderedDay && prevGrid.scrollTop > 4 && (prevGrid.clientHeight > 80 || prevGrid.scrollTop > 4)) {
+      this.dayScroll = { day: this.renderedDay, top: prevGrid.scrollTop };
+    } else if (!prevGrid) {
+      this.dayScroll = null;
+    }
+    const prevWsc = root.querySelector(".tlt-wscroll");
+    if (prevWsc && this.renderedWeek && (prevWsc.clientHeight > 80 || prevWsc.scrollTop > 4)) {
+      this.weekScroll = { day: this.renderedWeek, top: prevWsc.scrollTop };
+    } else if (!prevWsc) {
+      this.weekScroll = null;
+    }
+    this.renderedWeek = "";
     const ae = document.activeElement;
     const focusKey = ae?.instanceOf(HTMLInputElement) && ae.dataset.focuskey ? { key: ae.dataset.focuskey, start: ae.selectionStart ?? 0, end: ae.selectionEnd ?? 0 } : null;
     const aliveProjects = this.store.projects();
@@ -5675,13 +8124,15 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     [...this.expanded].forEach((k) => {
       if (!aliveMs.has(k)) this.expanded.delete(k);
     });
+    this.applyTier();
     root.empty();
     root.addClass("tlt-root");
+    root.dataset.tier = this.tier;
     const app = el("div", "tlt");
     app.appendChild(this.sidebar());
     app.appendChild(this.main());
-    app.appendChild(this.rail());
     root.appendChild(app);
+    if (this.msgsOpen) root.appendChild(this.msgsFloat());
     this.bindInputs(app);
     const work = app.querySelector(".tlt-work");
     if (work) work.scrollTop = prevScroll;
@@ -5702,70 +8153,102 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       grid.scrollTop = Number(grid.dataset.scrollTop) || 0;
       delete grid.dataset.scrollTop;
     }
+    const wsc = root.querySelector(".tlt-wscroll");
+    if (wsc?.dataset.scrollTop) {
+      wsc.scrollTop = Number(wsc.dataset.scrollTop) || 0;
+      delete wsc.dataset.scrollTop;
+    }
+    try {
+      this.fitCalendarHeight();
+    } catch (e) {
+      console.error("TLT: \u65E5\u5386\u9AD8\u5EA6\u6821\u6B63\u5931\u8D25", e);
+    }
+    this.reapplyStoredScroll();
+    window.setTimeout(() => {
+      this.reapplyStoredScroll();
+      this.applyCalendarFocus();
+    }, 120);
   }
   /* ---------- 左栏 ---------- */
-  /* ---------- 排序：项目 / 里程碑 / 任务通用 ---------- */
-  sortKey() {
-    return this.cfg.sortBy || "name";
+  /* ---------- 排序：项目 / 里程碑 / 任务各排各的 ---------- */
+  sortCfg(scope) {
+    const k = scope === "project" ? "sortProjects" : scope === "milestone" ? "sortMilestones" : "sortTasks";
+    const cfg = this.cfg[k];
+    if (!cfg || !cfg.by || !SORT_KEYS[scope].includes(cfg.by)) return { ...DEFAULT_SORT };
+    return cfg;
   }
-  sortDir() {
-    return this.cfg.sortDir === -1 ? -1 : 1;
-  }
-  /** 一组东西按「名称 / 创建 / 截止」排序；取不到时间的排最后，同名时按名称兜底 */
-  sortItems(items, keyOf, nameOf) {
-    const dir = this.sortDir();
-    const byName = this.sortKey() === "name";
-    return [...items].sort((a, b) => {
-      const va = keyOf(a), vb = keyOf(b);
-      if (!va && !vb) return nameOf(a).localeCompare(nameOf(b), "zh");
-      if (!va) return 1;
-      if (!vb) return -1;
-      const c = byName ? va.localeCompare(vb, "zh") : va.localeCompare(vb);
-      return c !== 0 ? c * dir : nameOf(a).localeCompare(nameOf(b), "zh");
+  /**
+   * 通用排序：名称走中文比较；数字（进度、优先级）按数值；取不到值的一律排最后；
+   * 打平时按名称兜底，免得同值的时候顺序乱跳。
+   */
+  sortBy(scope, items, nameOf, keyOf) {
+    const { by, dir } = this.sortCfg(scope);
+    if (by === "name") {
+      return [...items].sort((x, y) => nameOf(x).localeCompare(nameOf(y), "zh") * dir);
+    }
+    return [...items].sort((x, y) => {
+      const a = keyOf(x), b = keyOf(y);
+      if (a === null && b === null) return nameOf(x).localeCompare(nameOf(y), "zh");
+      if (a === null) return 1;
+      if (b === null) return -1;
+      const c = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
+      return c !== 0 ? c * dir : nameOf(x).localeCompare(nameOf(y), "zh");
     });
   }
   /** 一组任务里最早/最晚的那个日期（项目、里程碑用它的任务推算） */
-  edgeDate(list, pick) {
-    const k = this.sortKey();
-    if (k === "name") return "";
-    const vals = list.map((t2) => (k === "created" ? t2.created : t2.due) || "").filter(Boolean).sort();
-    if (!vals.length) return "";
-    return pick === "min" ? vals[0] : vals[vals.length - 1];
+  edgeDate(list, pick, min) {
+    const vals = list.map((t2) => (pick === "created" ? t2.created : t2.due) || "").filter(Boolean).sort();
+    if (!vals.length) return null;
+    return min ? vals[0] : vals[vals.length - 1];
+  }
+  /** 进度：已完成 ÷ 全部（0–100，没任务算 null＝排最后） */
+  pctOf(list) {
+    if (!list.length) return null;
+    return Math.round(list.filter((t2) => t2.done).length / list.length * 100);
   }
   sortTasks(list) {
-    const k = this.sortKey();
-    return this.sortItems(
-      list,
-      (t2) => k === "created" ? t2.created || "" : k === "due" ? t2.due || "" : t2.title,
-      (t2) => t2.title
-    );
+    const cfg = this.sortCfg("task");
+    if (cfg.by === "due") {
+      return [...list].sort((x, y) => {
+        const a = x.due || null, b = y.due || null;
+        if (a !== null && b !== null) {
+          const c = String(a).localeCompare(String(b));
+          if (c !== 0) return c * cfg.dir;
+        } else if (a === null && b !== null) return 1;
+        else if (a !== null && b === null) return -1;
+        return byStartThenName(x, y);
+      });
+    }
+    return this.sortBy("task", list, (t2) => t2.title, (t2) => cfg.by === "pri" ? t2.pri : cfg.by === "created" ? t2.created || null : null);
   }
-  /** 工具条上的排序按钮：当前口径写在按钮上，点开选口径、再点同一个换方向 */
-  sortControl() {
+  sortControl(scope) {
     const btn = el("button", "tlt-btn tiny tlt-sortbtn");
-    const label = { name: t("\u540D\u79F0"), created: t("\u521B\u5EFA"), due: t("\u622A\u6B62") }[this.sortKey()];
-    btn.textContent = t("\u6392\u5E8F\uFF1A{label} {dir}", { label, dir: this.sortDir() === 1 ? "\u2191" : "\u2193" });
-    btn.title = t("\u6309\u540D\u79F0 / \u521B\u5EFA\u65F6\u95F4 / \u622A\u6B62\u65F6\u95F4\u6392\uFF1B\u70B9\u540C\u4E00\u4E2A\u6362\u65B9\u5411");
-    btn.dataset.sort = "1";
+    const { by, dir } = this.sortCfg(scope);
+    btn.textContent = t("\u6392\u5E8F\uFF1A{label} {dir}", { label: sortLabel(by), dir: dir === 1 ? "\u2191" : "\u2193" });
+    btn.title = t("\u6392\u5E8F\uFF08\u53EA\u7BA1\u8FD9\u4E00\u680F\uFF09\uFF1A\u70B9\u5F00\u9009\u53E3\u5F84\uFF0C\u518D\u70B9\u540C\u4E00\u4E2A\u6362\u65B9\u5411");
+    btn.dataset.sort = scope;
     btn.onclick = (ev) => {
       ev.stopPropagation();
-      const mark = (k) => this.sortKey() === k ? this.sortDir() === 1 ? " \u2191" : " \u2193" : "";
-      popMenu(btn, [
-        { label: t("\u6309\u540D\u79F0") + mark("name"), onClick: () => void this.pickSort("name") },
-        { label: t("\u6309\u521B\u5EFA\u65F6\u95F4") + mark("created"), onClick: () => void this.pickSort("created") },
-        { label: t("\u6309\u622A\u6B62\u65F6\u95F4") + mark("due"), onClick: () => void this.pickSort("due") },
-        { label: t("\u53CD\u5411\u6392\u5217"), onClick: () => void this.pickSort(this.sortKey(), true) }
-      ], "right");
+      this.sortMenu(btn, scope);
     };
     return btn;
   }
-  async pickSort(k, flip = false) {
-    if (this.sortKey() === k && !flip) this.cfg.sortDir = this.sortDir() === 1 ? -1 : 1;
-    else {
-      this.cfg.sortBy = k;
-      if (flip) this.cfg.sortDir = this.sortDir() === 1 ? -1 : 1;
-      else this.cfg.sortDir = 1;
-    }
+  /** 排序菜单：三类东西的候选口径不一样（项目能按进度/截止，任务只能按名称/优先级/创建） */
+  sortMenu(anchor, scope) {
+    const { by, dir } = this.sortCfg(scope);
+    const mark = (k) => by === k ? dir === 1 ? " \u2191" : " \u2193" : "";
+    const items = SORT_KEYS[scope].map((k) => ({
+      label: sortLabel(k) + mark(k),
+      onClick: () => void this.pickSort(scope, k)
+    }));
+    items.push({ label: t("\u53CD\u5411\u6392\u5217"), onClick: () => void this.pickSort(scope, by, true) });
+    popMenu(anchor, items, "right");
+  }
+  async pickSort(scope, by, flip = false) {
+    const cur = this.sortCfg(scope);
+    const next = by === cur.by && !flip ? { by, dir: cur.dir === 1 ? -1 : 1 } : { by, dir: flip ? cur.dir === 1 ? -1 : 1 : SORT_DEFAULT_DIR[by] };
+    const k = scope === "project" ? "sortProjects" : scope === "milestone" ? "sortMilestones" : "sortTasks";
+    this.cfg[k] = next;
     const p = this.plugin;
     try {
       await p.saveSettings?.();
@@ -5773,14 +8256,17 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     }
     await this.render();
   }
-  sidebar() {
-    const s = el("aside", "tlt-side");
-    if (this.sideOff) {
+  sidebar(inDrawer = false) {
+    const s = el("aside", inDrawer ? "tlt-side in-drawer" : "tlt-side");
+    if (this.sideOff && !inDrawer) {
       s.addClass("off");
-      const reopen = el("button", "tlt-fold-btn", "\u203A");
-      reopen.title = t("\u5C55\u5F00\u9879\u76EE\u680F");
+      const reopen = el("button", "tlt-fold-btn");
+      const phone = this.tier === "phone";
+      svgIcon(reopen, phone ? "menu" : "chev-r");
+      reopen.title = phone ? t("\u6253\u5F00\u9879\u76EE\u4E0E\u5217\u8868") : t("\u5C55\u5F00\u9879\u76EE\u680F");
       reopen.onclick = () => {
-        void this.setPanels({ sideCollapsed: false });
+        if (phone) this.openDrawer("side");
+        else void this.setPanels({ sideCollapsed: false });
       };
       s.appendChild(reopen);
       return s;
@@ -5791,7 +8277,8 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const folder = el("span", "tlt-fold", "TLT/");
     folder.title = `${this.cfg.tasksFolder} \xB7 ${this.cfg.teamFolder}`;
     top.appendChild(folder);
-    const fold = el("button", "tlt-fold-btn", "\u2039");
+    const fold = el("button", "tlt-fold-btn");
+    svgIcon(fold, "chev-l");
     fold.title = t("\u6536\u8D77\u9879\u76EE\u680F");
     fold.onclick = () => {
       void this.setPanels({ sideCollapsed: true });
@@ -5802,14 +8289,16 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const shead = el("div", "tlt-shead tlt-shead-proj");
     shead.appendChild(el("span", "tlt-shead-t", t("\u9879\u76EE \xB7 \u8FDB\u5EA6")));
     const acts = el("div", "tlt-shead-acts");
-    const psort = el("button", "tlt-padd", "\u21C5");
-    psort.title = t("\u9879\u76EE\u6392\u5E8F\uFF1A\u6309\u540D\u79F0 / \u521B\u5EFA\u65F6\u95F4 / \u622A\u6B62\u65F6\u95F4");
+    const psort = el("button", "tlt-padd");
+    svgIcon(psort, "updown", 13);
+    psort.title = t("\u9879\u76EE\u6392\u5E8F\uFF1A\u540D\u79F0 / \u5B8C\u6210\u8FDB\u5EA6 / \u521B\u5EFA\u65F6\u95F4 / \u622A\u6B62\u65F6\u95F4");
     psort.dataset.sortproj = "1";
     psort.onclick = (ev) => {
       ev.stopPropagation();
       this.sidebarSortMenu(psort);
     };
-    const padd = el("button", "tlt-padd", "\uFF0B");
+    const padd = el("button", "tlt-padd");
+    svgIcon(padd, "plus", 13);
     padd.title = t("\u65B0\u5EFA\u9879\u76EE");
     padd.dataset.newproj = "1";
     padd.onclick = () => newProjectFlow(this.app, this.store, () => this.render());
@@ -5818,11 +8307,15 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     scroll.appendChild(shead);
     const all = this.store.tasks;
     const projTasks = (name) => all.filter((t2) => t2.project === name);
-    const projects = this.sortItems(
-      this.store.projects(),
-      (p2) => this.sortKey() === "name" ? p2 : this.edgeDate(projTasks(p2), "min"),
-      (p2) => p2
-    ).sort((a, b) => Number(this.store.isPinned(b)) - Number(this.store.isPinned(a)));
+    const projKey = (p2) => {
+      const list2 = projTasks(p2);
+      const by = this.sortCfg("project").by;
+      if (by === "progress") return this.pctOf(list2);
+      if (by === "created") return this.edgeDate(list2, "created", true);
+      if (by === "due") return this.edgeDate(list2, "due", false);
+      return null;
+    };
+    const projects = this.sortBy("project", this.store.projects(), (p2) => p2, projKey).sort((a, b) => Number(this.store.isPinned(b)) - Number(this.store.isPinned(a)));
     if (!projects.length) {
       const empty = el("div", "tlt-pempty");
       empty.appendChild(el("span", "", t("\u8FD8\u6CA1\u6709\u9879\u76EE")));
@@ -5845,11 +8338,13 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       const nameEl = el("span", "tlt-pname", p);
       const pdesc = this.store.projectDesc(p);
       if (pdesc) nameEl.title = pdesc;
-      const edit = el("button", "tlt-pedit", "\u270E");
+      const edit = el("button", "tlt-pedit");
+      svgIcon(edit, "pen", 12);
       edit.title = t("\u9879\u76EE\u4FE1\u606F\uFF08\u540D\u79F0 / \u63CF\u8FF0\uFF09");
       edit.dataset.projedit = p;
       row2.append(sw, nameEl, edit, el("span", "tlt-ppct", pct + "%"));
-      const more = el("button", "tlt-pmore", "\u22EF");
+      const more = el("button", "tlt-pmore");
+      svgIcon(more, "dots", 13);
       more.title = t("\u65B0\u5EFA\u91CC\u7A0B\u7891 / \u5F52\u6863\u9879\u76EE");
       more.dataset.projmenu = p;
       more.onclick = (ev) => {
@@ -5873,14 +8368,19 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const archived = this.store.archivedProjects();
     if (archived.length) {
       const head = el("div", "tlt-shead tlt-shead-arch");
-      const caret = el("span", "tlt-caret", this.showArchived ? "\u25BE" : "\u25B8");
+      const caret = el("span", "tlt-caret");
+      const paintCaret = () => {
+        caret.empty();
+        svgIcon(caret, this.showArchived ? "chev-d" : "chev-r", 12);
+      };
+      paintCaret();
       head.append(caret, el("span", "", `${t("\u5DF2\u5F52\u6863")} \xB7 ${archived.length}`));
       const listBox = el("div", "tlt-archlist");
       if (!this.showArchived) listBox.addClass("tlt-hidden");
       head.onclick = () => {
         this.showArchived = !this.showArchived;
         listBox.toggleClass("tlt-hidden", !this.showArchived);
-        caret.setText(this.showArchived ? "\u25BE" : "\u25B8");
+        paintCaret();
       };
       scroll.append(head, listBox);
       {
@@ -5889,7 +8389,8 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
           card.dataset.archproj = f.path;
           const row2 = el("div", "tlt-prow");
           row2.append(el("span", "tlt-sw arch"), el("span", "tlt-pname", f.basename));
-          const more = el("button", "tlt-pmore", "\u22EF");
+          const more = el("button", "tlt-pmore");
+          svgIcon(more, "dots", 13);
           more.title = t("\u8FD8\u539F / \u6253\u5F00\u6587\u4EF6");
           more.onclick = (ev) => {
             ev.stopPropagation();
@@ -5910,13 +8411,6 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
         });
       }
     }
-    const seg2 = el("div", "tlt-seg tlt-period");
-    ["w", "m", "q"].forEach((p) => {
-      const b = el("button", "tlt-seg-b" + (this.period === p ? " on" : ""), periodLabel(p));
-      b.dataset.period = p;
-      seg2.appendChild(b);
-    });
-    scroll.appendChild(seg2);
     const idea = this.store.ideas;
     const box = el("div", "tlt-ideabox");
     box.dataset.tab = "ideas";
@@ -5925,12 +8419,12 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     if (stale) box.append(el("span", "tlt-stale", t("{n} \u6761\u5F85\u56DE\u770B", { n: stale })));
     scroll.appendChild(box);
     s.appendChild(scroll);
-    const done = all.filter((t2) => t2.done).length;
-    const mine = this.store.staff[0]?.name || "";
-    const me = this.store.staff.find((x) => x.name === mine);
-    const sat = saturation(this.store.tasks, mine, this.period, { capacity: me?.capacity ?? 100, days: me?.days ?? 5 });
+    const scope = this.proj ? all.filter((t2) => t2.project === this.proj) : all;
+    const done = scope.filter((t2) => t2.done).length;
     const foot = el("div", "tlt-sfoot");
-    foot.append(el("span", "", t("\u5B8C\u6210 {a}/{b}", { a: done, b: all.length })), el("span", "", t("{p}\u6211 {n}%", { p: periodLabel(this.period), n: sat.pct })));
+    const footLine = el("span", "", t("\u5B8C\u6210 {a}/{b}", { a: done, b: scope.length }));
+    footLine.title = this.proj ? t("\u5F53\u524D\u9879\u76EE\u7684\u5B8C\u6210\u60C5\u51B5\uFF08\u70B9\u4FA7\u680F\u9876\u90E8\u7684\u9879\u76EE\u540D\u56DE\u5230\u5168\u90E8\uFF09") : t("\u5168\u90E8\u4EFB\u52A1\u7684\u5B8C\u6210\u60C5\u51B5");
+    foot.appendChild(footLine);
     s.appendChild(foot);
     return s;
   }
@@ -5938,21 +8432,22 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   main() {
     const m = el("main", "tlt-main");
     const top = el("div", "tlt-top");
+    const mSide = el("button", "tlt-btn tlt-icobtn tlt-phone-only");
+    mSide.dataset.drawer = "side";
+    mSide.title = t("\u9879\u76EE\u4E0E\u5217\u8868");
+    svgIcon(mSide, "menu", 15);
+    top.appendChild(mSide);
     const crumbs = el("div", "tlt-crumbs");
     const who = this.proj ? el("b", "tlt-crumb-proj", this.proj) : el("b", "", t("\u5168\u90E8\u5DE5\u4F5C"));
     if (this.proj) {
       who.dataset.projclear = "1";
       who.title = t("\u53EA\u770B\u8FD9\u4E00\u4E2A\u9879\u76EE\uFF0C\u70B9\u51FB\u56DE\u5230\u5168\u90E8");
     }
-    crumbs.append(who, el("span", "tlt-sep", "/"), el("span", "", this.tabName()));
-    const panelBtn = el("button", "tlt-pn-open", "\u25A4");
-    panelBtn.title = t("TLT \u6982\u89C8\u9762\u677F\uFF08\u53F3\u4FA7\u680F\uFF09");
-    panelBtn.dataset.panelopen = "1";
-    panelBtn.onclick = () => {
-      void this.plugin.togglePanel();
-    };
-    crumbs.appendChild(panelBtn);
-    if (this.proj) crumbs.appendChild(el("span", "tlt-hint2", t("\u5DF2\u6309\u9879\u76EE\u7B5B\u9009")));
+    crumbs.appendChild(who);
+    if (this.tier !== "phone") {
+      crumbs.append(el("span", "tlt-sep", "/"), el("span", "", this.tabName()));
+      if (this.proj) crumbs.appendChild(el("span", "tlt-hint2", t("\u5DF2\u6309\u9879\u76EE\u7B5B\u9009")));
+    }
     top.appendChild(crumbs);
     top.appendChild(el("div", "tlt-spacer"));
     const search = el("div", "tlt-search");
@@ -5962,27 +8457,74 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     input.dataset.search = "1";
     input.dataset.focuskey = "search";
     search.appendChild(input);
+    if (this.tab === "today") {
+      const hits = this.calSearchHits();
+      if (hits.length || this.q.trim()) {
+        const pop = el("div", "tlt-csearch");
+        if (!hits.length) pop.appendChild(el("div", "tlt-csearch-empty", t("\u6CA1\u6709\u5339\u914D\u7684\u65E5\u7A0B")));
+        hits.slice(0, 12).forEach((h) => {
+          const row2 = el("div", "tlt-csearch-i");
+          row2.setAttribute("role", "button");
+          row2.tabIndex = 0;
+          row2.dataset.calgoto = `${h.day}|${h.title}`;
+          row2.append(
+            el("span", "tlt-csearch-n", h.title),
+            // 第一行：任务名
+            el(
+              "span",
+              "tlt-csearch-m",
+              // 第二行：日期 · 时间（灰、小）
+              `${h.day.slice(5)} \xB7 ${h.st ? `${h.st}${h.en ? "\u2013" + h.en : ""}` : t("\u5168\u5929")}`
+            )
+          );
+          pop.appendChild(row2);
+        });
+        if (hits.length > 12) pop.appendChild(el("div", "tlt-csearch-empty", t("\u8FD8\u6709 {n} \u6761\uFF0C\u518D\u6253\u51E0\u4E2A\u5B57\u7F29\u5C0F\u8303\u56F4", { n: hits.length - 12 })));
+        search.appendChild(pop);
+      }
+    }
     top.appendChild(search);
-    const theme = el("button", "tlt-btn", this.plugin.isLight() ? "\u263E" : "\u2600");
+    const starBtn = el("button", "tlt-btn tlt-icobtn tlt-phone-only");
+    starBtn.dataset.star = "1";
+    starBtn.title = t("\u661F\u56FE");
+    svgIcon(starBtn, "spark", 14);
+    top.appendChild(starBtn);
+    const mRail = el("button", "tlt-btn tlt-icobtn tlt-msgs-entry" + (this.msgsOpen ? " on" : ""));
+    mRail.dataset.msgs = "1";
+    mRail.title = t("\u6D88\u606F");
+    mRail.setAttribute("aria-label", t("\u6D88\u606F"));
+    svgIcon(mRail, "inbox", 15);
+    top.appendChild(mRail);
+    const panelBtn = el("button", "tlt-btn tlt-icobtn");
+    panelBtn.title = t("TLT \u6982\u89C8\u9762\u677F\uFF08\u53F3\u4FA7\u680F\uFF09");
+    panelBtn.dataset.panelopen = "1";
+    panelBtn.setAttribute("aria-label", t("TLT \u6982\u89C8\u9762\u677F\uFF08\u53F3\u4FA7\u680F\uFF09"));
+    panelBtn.appendChild(panelIcon());
+    const theme = el("button", "tlt-btn tlt-theme-btn", this.plugin.isLight() ? "\u263E" : "\u2600");
     theme.dataset.tltTheme = "1";
     theme.title = t("\u5207\u6362\u660E\u6697");
     theme.onclick = (ev) => {
       ev.stopPropagation();
       this.plugin.toggleTheme();
     };
-    const add = el("button", "tlt-btn pri lg", t("\uFF0B \u65B0\u5EFA"));
+    const add = el("button", "tlt-btn pri lg tlt-newbtn", t("\uFF0B \u65B0\u5EFA"));
     add.dataset.newtask = "1";
-    top.append(theme, add);
+    top.append(panelBtn, theme, add);
     m.appendChild(top);
     const tabs = el("div", "tlt-tabs");
-    [["today", t("\u65E5\u5386")], ["month", t("\u4EFB\u52A1")], ["ms", t("\u91CC\u7A0B\u7891")], ["staff", t("\u4EBA\u5458")], ["ideas", t("\u968F\u624B\u8BB0")], ["draw", t("\u968F\u624B\u753B")]].forEach(([k, label]) => {
+    [["today", t("\u65E5\u5386")], ["ms", t("\u91CC\u7A0B\u7891")], ["month", t("\u4EFB\u52A1")], ["staff", t("\u4EBA\u5458")], ["ideas", t("\u968F\u624B\u8BB0")], ["draw", t("\u968F\u624B\u753B")]].forEach(([k, label]) => {
       const b = el("button", "tlt-tab" + (this.tab === k ? " on" : ""), t(label));
       b.dataset.tab = k;
       tabs.appendChild(b);
     });
     m.appendChild(tabs);
     const work = el("div", "tlt-work");
-    if (this.tab === "today") work.appendChild(this.paneToday());
+    if (this.tab === "today") {
+      if (this.calView === "d") work.appendChild(this.paneToday());
+      else if (this.calView === "w") work.appendChild(this.paneCalWeek());
+      else if (this.calView === "m") work.appendChild(this.paneCalMonth());
+      else work.appendChild(this.paneCalYear());
+    }
     if (this.tab === "month") work.appendChild(this.paneMonth());
     if (this.tab === "staff") work.appendChild(this.paneStaff());
     if (this.tab === "ideas") work.appendChild(this.paneIdeas());
@@ -6008,25 +8550,6 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   paneToday() {
     const p = el("div", "tlt-pane");
     const sel = this.viewDate;
-    const bar = el("div", "tlt-dbar");
-    const prev = el("button", "tlt-dnav", "\u2039");
-    prev.dataset.dnav = "-1";
-    const next = el("button", "tlt-dnav", "\u203A");
-    next.dataset.dnav = "1";
-    const dl = D(sel);
-    const lab = el("div", "tlt-dlabel");
-    lab.append(t("{m} \u6708 {d} \u65E5", { m: dl.getMonth() + 1, d: dl.getDate() }));
-    lab.createEl("em", { text: t("\u5468{w}", { w: weekday2(dl.getDay()) }) + (sel === todayISO() ? t(" \xB7 \u4ECA\u5929") : "") });
-    const todayBtn = el("button", "tlt-btn", t("\u56DE\u5230\u4ECA\u5929"));
-    todayBtn.dataset.today = "1";
-    bar.append(
-      prev,
-      lab,
-      next,
-      todayBtn,
-      el("span", "tlt-spacer"),
-      el("span", "tlt-dhint", t("{a} \u6761\u8BB0\u5F55 \xB7 {b} \u672A\u6392", { a: this.logsOn(sel).length, b: this.unscheduled(sel).length }))
-    );
     const strip = el("div", "tlt-strip");
     for (let i = -3; i <= 3; i++) {
       const k = addDays(sel, i);
@@ -6038,62 +8561,114 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       strip.appendChild(cell);
     }
     p.appendChild(this.rhythm());
-    p.appendChild(bar);
+    p.appendChild(this.calBar());
     p.appendChild(strip);
     const wrap = el("div", "tlt-daywrap");
     const grid = el("div", "tlt-daygrid");
     grid.dataset.slotgrid = "1";
+    grid.addEventListener("scroll", () => {
+      if (grid.scrollTop <= 4) return;
+      this.dayScroll = { day: this.viewDate, top: grid.scrollTop };
+    }, { passive: true });
     const inner = el("div", "tlt-dayinner");
     inner.style.height = `${(DAY_TO - DAY_FROM) / 60 * HOUR_PX}px`;
-    for (let mnt = DAY_FROM; mnt <= DAY_TO; mnt += 60) {
+    for (let mnt = DAY_FROM; mnt < DAY_TO; mnt += 60) {
       const h = el("div", "tlt-hour");
       h.style.top = `${(mnt - DAY_FROM) / 60 * HOUR_PX}px`;
       h.appendChild(el("span", "", minToHHMM(mnt)));
       inner.appendChild(h);
     }
     const logs = this.logsOn(sel);
-    const planned = this.store.tasks.filter((t2) => t2.due === sel && t2.st && !t2.done);
-    planned.forEach((t2) => {
+    const plans = this.store.tasks.filter((t2) => t2.st && dayOfBlock(t2) === sel).map((t2) => {
       const a = hhmmToMin(t2.st) || DAY_FROM;
       const b = hhmmToMin(t2.en) || a + 60;
-      const blk = el("div", "tlt-blk plan");
-      blk.dataset.task = t2.id;
-      blk.style.top = `${(a - DAY_FROM) / 60 * HOUR_PX}px`;
-      blk.style.height = `${Math.max(26, (b - a) / 60 * HOUR_PX)}px`;
-      const c = el("div", "tlt-blk-c");
-      c.append(
-        el("div", "tlt-blk-t", t2.title),
-        el("div", "tlt-blk-m", `${t2.st}\u2013${t2.en} \xB7 ${t("\u8BA1\u5212")}${t2.wl ? " \xB7 " + t2.wl + "%" : ""}`)
-      );
-      blk.appendChild(c);
-      this.wireDrag(blk, c, {
+      return {
         kind: "plan",
         id: t2.id,
+        item: t2,
+        title: t2.title,
         a,
         b,
-        onMenu: (at) => this.blockMenu("plan", t2, at)
-      });
-      inner.appendChild(blk);
+        meta: `${t2.st}\u2013${t2.en} \xB7 ${t2.done ? t("\u5DF2\u5B8C\u6210") : t("\u8BA1\u5212")}${t2.wl ? " \xB7 " + t2.wl + "%" : ""}`,
+        done: t2.done
+      };
     });
+    const tEvents = [];
+    const recs = [];
     logs.forEach((l) => {
       const a = hhmmToMin(l.st) || DAY_FROM;
       const b = hhmmToMin(l.en) || a + 30;
-      const blk = el("div", "tlt-blk " + (l.extra ? "extra" : "log"));
-      blk.dataset.log = l.id;
-      blk.style.top = `${(a - DAY_FROM) / 60 * HOUR_PX}px`;
-      blk.style.height = `${Math.max(26, (b - a) / 60 * HOUR_PX)}px`;
-      const c = el("div", "tlt-blk-c");
-      c.append(
-        el("div", "tlt-blk-t", l.title),
-        el("div", "tlt-blk-m", `${l.st}\u2013${l.en} \xB7 ${l.extra ? t("\u4E34\u65F6") : t("\u8BB0\u5F55")}${l.project ? " \xB7 " + l.project : ""}`)
-      );
-      blk.appendChild(c);
-      this.wireDrag(blk, c, {
+      if (l.taskFile) {
+        const t2 = this.store.tasks.find((x) => x.file === l.taskFile && x.title === l.title) ?? this.store.tasks.find((x) => x.file === l.taskFile);
+        if (t2) {
+          const missed = t2.done && !!t2.doneAt && t2.doneAt > l.due;
+          tEvents.push({
+            kind: "tevent",
+            id: l.id,
+            item: l,
+            task: t2,
+            title: l.title,
+            a,
+            b,
+            meta: `${l.st}\u2013${l.en} \xB7 ${t2.done ? missed ? t("\u672A\u6309\u671F\u5B8C\u6210") : t("\u5DF2\u5B8C\u6210") : t("\u8BA1\u5212")}${t2.project ? " \xB7 " + t2.project : ""}`,
+            done: t2.done,
+            missed
+          });
+          return;
+        }
+      }
+      recs.push({
         kind: "log",
         id: l.id,
+        item: l,
+        title: l.title,
         a,
         b,
-        onMenu: (at) => this.blockMenu("log", l, at)
+        meta: `${l.st}\u2013${l.en} \xB7 ${t("\u8BB0\u5F55")}${l.project ? " \xB7 " + l.project : ""}`,
+        done: false
+      });
+    });
+    const all = [...plans, ...tEvents, ...recs].sort((x, y) => x.a - y.a || x.b - y.b);
+    const lay = this.laneLayout(all.map((x) => ({ a: x.a, b: x.b })));
+    const usedHues = /* @__PURE__ */ new Set();
+    all.forEach((x, i) => {
+      const { lane, lanes } = lay[i];
+      const blk = el("div", `tlt-blk ${x.kind === "tevent" ? "plan tevent" : x.kind}` + (x.done ? " done" : "") + (x.kind === "tevent" && x.missed ? " missed" : ""));
+      if (x.kind === "plan") blk.dataset.task = x.id;
+      else blk.dataset.log = x.id;
+      blk.style.top = `${(x.a - DAY_FROM) / 60 * HOUR_PX}px`;
+      blk.style.height = `${Math.max(26, (x.b - x.a) / 60 * HOUR_PX)}px`;
+      if (lanes > 1) {
+        blk.style.left = `calc(${GUTTER}px + (100% - ${GUTTER + RIGHT_PAD}px) * ${(lane / lanes).toFixed(4)})`;
+        blk.style.width = `calc((100% - ${GUTTER + RIGHT_PAD}px) / ${lanes} - 4px)`;
+        blk.classList.add("tlt-blk-lane");
+        if (lanes >= 3) blk.classList.add("tlt-blk-narrow");
+      }
+      blk.style.setProperty("--hue", this.hueFor(x.id, usedHues));
+      blk.title = `${x.title}
+${x.meta}`;
+      const c = el("div", "tlt-blk-c");
+      const hpx = (x.b - x.a) / 60 * HOUR_PX;
+      if (hpx < 34) c.addClass("tlt-blk-short");
+      else if (hpx < 56) c.addClass("tlt-blk-tight");
+      const titleEl = el("div", "tlt-blk-t", x.title);
+      const srcTask = x.kind === "tevent" && x.task ? x.task : x.item;
+      const noteText = srcTask.note || "";
+      if (noteText) {
+        const pen = el("span", "tlt-blk-note", "\u270E");
+        const day = x.kind === "tevent" ? x.item.due || "" : x.item.plan || "";
+        const dayNote = day ? noteEntryText(noteText, day).trim() : "";
+        pen.title = dayNote || noteGeneralText(noteText).split("\n")[0] || noteText.split("\n")[0];
+        titleEl.appendChild(pen);
+      }
+      c.append(titleEl, el("div", "tlt-blk-m", x.meta));
+      blk.appendChild(c);
+      this.wireDrag(blk, c, {
+        kind: x.kind,
+        id: x.id,
+        a: x.a,
+        b: x.b,
+        onMenu: (at) => this.blockMenu(x.kind, x.item, at)
       });
       inner.appendChild(blk);
     });
@@ -6110,28 +8685,62 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     grid.appendChild(inner);
     wrap.appendChild(grid);
     const side = el("div", "tlt-dayside");
-    const uns = this.unscheduled(sel);
+    const allUns = this.unscheduled(sel);
+    const CAP = 10;
+    const expanded = this.unsMoreFor === sel;
+    const uns = expanded ? allUns : allUns.slice(0, CAP);
     const b1 = el("div", "tlt-box");
     const h1 = el("div", "tlt-box-h");
     h1.append(el("span", "", t("\u8FD9\u5929\u8981\u505A\u7684")), el("span", "tlt-hint2", t("\u70B9\u4E00\u4E0B\u6392\u8FDB\u65F6\u95F4\u8868")));
     b1.appendChild(h1);
-    if (uns.length) {
+    const st = this.store.settings;
+    const me = (st.whoAmI ?? "").trim();
+    const bar = el("div", "tlt-box-filters");
+    [["all", t("\u5168\u90E8")], ["work", t("\u5DE5\u4F5C")], ["personal", t("\u4E2A\u4EBA")]].forEach(([k, label]) => {
+      const b = el("button", "tlt-mini" + ((st.dayScope ?? "all") === k ? " on" : ""), label);
+      b.dataset.dayscope = k;
+      bar.appendChild(b);
+    });
+    if (me) {
+      bar.appendChild(el("span", "tlt-box-sep"));
+      const mineOn = (st.dayWho ?? "me") === "me";
+      const b = el("button", "tlt-mini" + (mineOn ? " on" : ""), t("\u6211\u7684"));
+      b.dataset.daywho = mineOn ? "all" : "me";
+      b.title = mineOn ? t("\u53EA\u770B\u6211\u540D\u4E0B\u7684\uFF0C\u70B9\u4E00\u4E0B\u770B\u5168\u90E8") : t("\u770B\u5168\u90E8\uFF0C\u70B9\u4E00\u4E0B\u53EA\u770B\u6211\u540D\u4E0B\u7684");
+      bar.appendChild(b);
+    }
+    if (allUns.length && allUns.length !== uns.length) {
+      const hint = el("span", "tlt-box-more", t("\u5DF2\u9690\u85CF {n} \u6761", { n: allUns.length - uns.length }));
+      hint.title = t("\u5171 {n} \u6761\uFF0C\u8D85\u51FA\u7684\u6298\u53E0\u8D77\u6765\u4E86", { n: allUns.length });
+      bar.appendChild(hint);
+    }
+    b1.appendChild(bar);
+    if (allUns.length) {
       const chips = el("div", "tlt-chips");
       uns.forEach((t2) => {
         const c = el("span", "tlt-chipq");
         c.dataset.sched = t2.id;
-        c.title = t("\u70B9\u4E00\u4E0B\u6392\u8FDB\u8FD9\u5929\u7684\u65F6\u95F4\u8868");
         c.textContent = `${t2.title}${t2.wl ? " \xB7 " + t2.wl + "%" : ""}`;
+        const lateDays = t2.due ? -dayDiff(todayISO(), t2.due) : 0;
+        if (lateDays > 0) c.appendChild(el("span", "tlt-chip-late", " \xB7 " + t("\u903E\u671F {n} \u5929", { n: lateDays })));
+        c.title = `${t2.title}${stateLabel(t2) ? " \xB7 " + stateLabel(t2) : ""}`;
+        const sb = stateBarOf(t2);
+        if (sb) c.insertBefore(sb, c.firstChild);
         chips.appendChild(c);
       });
       b1.appendChild(chips);
+      if (allUns.length > CAP) {
+        const more = el("button", "tlt-box-morebtn");
+        more.dataset.unsmore = "1";
+        more.textContent = expanded ? t("\u6536\u8D77") : t("\u8FD8\u6709 {n} \u6761\u2026", { n: allUns.length - CAP });
+        b1.appendChild(more);
+      }
     } else b1.appendChild(el("div", "tlt-empty", t("\u90FD\u6392\u4E0A\u4E86")));
     side.appendChild(b1);
-    const plan = logs.filter((l) => !l.extra).length;
-    const extra = logs.filter((l) => l.extra).length;
+    const plan = plans.length + tEvents.length;
     const b2 = el("div", "tlt-box");
     b2.appendChild(el("div", "tlt-box-h", t("\u8FD9\u5929 \xB7 \u8BA1\u5212\u4E0E\u5B9E\u9645")));
-    [[t("\u8BA1\u5212"), plan], [t("\u8BB0\u5F55"), logs.length], [t("\u5176\u4E2D\u4E34\u65F6"), extra]].forEach(([n, v]) => {
+    [[t("\u8BA1\u5212"), plan], [t("\u8BB0\u5F55"), logs.length]].forEach(([n, v]) => {
       const r = el("div", "tlt-sum");
       r.append(el("span", "tlt-sum-n", String(n)));
       const bar2 = el("span", "tlt-sum-b");
@@ -6141,10 +8750,6 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       r.append(bar2, el("span", "tlt-sum-v", t("{n} \u6761", { n: v })));
       b2.appendChild(r);
     });
-    if (logs.length) {
-      const pct = Math.round(extra / logs.length * 100);
-      b2.appendChild(el("div", "tlt-hint", t("\u4E34\u65F6\u5360\u4E86\u8FD9\u5929\u8BB0\u5F55\u7684 {n}%", { n: pct })));
-    }
     side.appendChild(b2);
     wrap.appendChild(side);
     p.appendChild(wrap);
@@ -6152,20 +8757,54 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     this.scrollToMin = null;
     const d0 = /* @__PURE__ */ new Date();
     const nowMin = d0.getHours() * 60 + d0.getMinutes();
-    const pxOf = (min) => (min - DAY_FROM) / 60 * HOUR_PX - 90;
-    let target;
-    if (jump !== null) target = pxOf(jump);
-    else if (this.dayScroll && this.dayScroll.day === sel) target = this.dayScroll.top;
-    else target = pxOf(sel === todayISO() ? Math.max(DAY_FROM, nowMin) : 9 * 60);
     this.renderedDay = sel;
-    grid.dataset.scrollTop = String(Math.max(0, target));
+    if (jump !== null) {
+      this.focusPending = jump;
+      this.focusTop = false;
+    } else if (this.dayScroll && this.dayScroll.day === sel && this.dayScroll.top > 4) {
+      grid.dataset.scrollTop = String(Math.max(0, this.dayScroll.top));
+      this.focusPending = null;
+    } else {
+      const today = sel === todayISO();
+      this.focusPending = today ? nowMin : 8 * 60;
+      this.focusTop = !today;
+    }
     return p;
   }
   logsOn(k) {
     return this.store.logs.filter((l) => l.due === k).sort((a, b) => (hhmmToMin(a.st) || 0) - (hhmmToMin(b.st) || 0));
   }
+  /**
+   * 「这天要做的」候选：当天截止的 + （span 模式下）已经开展中的。
+   * 过滤口径（用户在 0.9.97 定的）：
+   *  · 人员：设了「我是谁」且选了「我的」→ **只认显式 owner**（未分派的不算我的）；
+   *  · 归属：默认「工作 + 个人」都看（这是"我一整天"的工作台，不是纯工作台），可在框头切；
+   *  · 近期：span 模式下 📅 超过「这天 + N 天」的不进来（N 默认 7，可在设置里改，0=不设）；
+   * 排序：今天截止/已逾期 → 📅 近 → 优先级高 → 🛫 近。
+   */
   unscheduled(k) {
-    return this.store.tasks.filter((t2) => !t2.done && t2.due === k && !t2.st);
+    const st = this.store.settings;
+    const span = st.dayTaskScope === "span";
+    const me = (st.whoAmI ?? "").trim();
+    const who = st.dayWho ?? "me";
+    const scope = st.dayScope ?? "all";
+    const days = Number(st.recentDays ?? 7);
+    const limit = days > 0 ? addDays(k, days) : "";
+    const inScope = (t2) => scope === "all" ? true : scope === "personal" ? isPersonal(t2) : !isPersonal(t2);
+    const mineOnly = !!me && who === "me";
+    const rank = (t2) => t2.due === k ? 0 : t2.due && t2.due < k ? 1 : 2;
+    return this.store.tasks.filter((t2) => {
+      if (t2.done) return false;
+      if (t2.st && dayOfBlock(t2) === k) return false;
+      if (this.store.logs.some((l) => l.due === k && l.taskFile === t2.file && l.title === t2.title)) return false;
+      if (!inScope(t2)) return false;
+      if (mineOnly && !t2.owners.includes(me)) return false;
+      const startedByK = !!t2.start && t2.start <= k;
+      const withinWindow = (d) => !limit || d <= limit;
+      const dueOk = !!t2.due && t2.due <= k || span && !!t2.due && startedByK || span && !!t2.due && !!t2.start && !startedByK && withinWindow(t2.due);
+      if (!dueOk) return false;
+      return true;
+    }).sort((a, b) => rank(a) - rank(b) || (a.due || "9999").localeCompare(b.due || "9999") || b.pri - a.pri || (a.start || "9999").localeCompare(b.start || "9999") || a.title.localeCompare(b.title));
   }
   rhythm() {
     const wrap = el("div", "tlt-rhythm");
@@ -6188,7 +8827,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     head.appendChild(el("span", "tlt-rhythm-s", t("{a} \u4E2A\u5230\u671F \xB7 {b} \u4E2A\u91CC\u7A0B\u7891 \xB7 \u6700\u6324 {c}\uFF08{d} \u4EF6\uFF09", { a: dueN, b: msN, c: `${D(busy).getMonth() + 1}/${D(busy).getDate()}`, d: bn })));
     head.appendChild(el("span", "tlt-spacer"));
     const seg2 = el("div", "tlt-seg tlt-rhythm-seg");
-    [["bars", t("\u6761\u5E26")], ["star", t("\u661F\u56FE")]].forEach(([k, t2]) => {
+    [["bars", t("\u6761\u5E26")], ["star", t("\u661F\u56FE")], ["lanes", t("\u6CF3\u9053")]].forEach(([k, t2]) => {
       const b = el("button", "tlt-seg-b" + (this.rhythmView === k ? " on" : ""), t2);
       b.dataset.rhythm = k;
       seg2.appendChild(b);
@@ -6199,10 +8838,14 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       wrap.appendChild(this.starMap());
       return wrap;
     }
+    if (this.rhythmView === "lanes") {
+      wrap.appendChild(this.laneChart());
+      return wrap;
+    }
     const mini = el("div", "tlt-mini");
     days.forEach((k) => {
       const n = load(k);
-      const c = el("span", "tlt-mcell" + (k === todayISO() ? " today" : ""));
+      const c = el("span", "tlt-mini-cell" + (k === todayISO() ? " today" : ""));
       c.dataset.day = k;
       const i = el("i");
       i.style.height = `${n ? 6 + Math.round(n / max * 22) : 3}px`;
@@ -6215,6 +8858,107 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     return wrap;
   }
   /** 极坐标时间线：半径=时间，扇区=项目，连线=同一个人 */
+  /**
+   * 泳道图：纵轴＝项目（一条泳道一个项目），横轴＝天（一天一格）。
+   * 每个任务一根小条：左端＝开始日（没写就用创建日），右端＝截止日（没写就一个小点）。
+   * 颜色：进行中＝主色、逾期＝橙、已完成＝灰。点一下开任务详情。
+   */
+  laneChart() {
+    const box = el("div", "tlt-lanes");
+    const dayMs = 864e5;
+    const asMs = (k) => k ? D(k).getTime() : NaN;
+    const tasks = this.store.tasks.filter((t2) => t2.kind === "task" && (t2.start || t2.created || t2.due));
+    const pts = [];
+    tasks.forEach((t2) => [t2.start, t2.created, t2.due].forEach((k) => {
+      const v = asMs(k);
+      if (!Number.isNaN(v)) pts.push(v);
+    }));
+    if (!pts.length) {
+      box.appendChild(el("div", "tlt-hint", t("\u8FD8\u6CA1\u6709\u5E26\u65E5\u671F\u7684\u4EFB\u52A1\uFF1A\u7ED9\u4EFB\u52A1\u5199\u4E0A \u{1F6EB}\uFF08\u5F00\u59CB\uFF09/ \u{1F4C5}\uFF08\u622A\u6B62\uFF09\u5C31\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002")));
+      return box;
+    }
+    const today = todayISO();
+    let from = asMs(today) - 28 * dayMs;
+    let to = asMs(today) + 70 * dayMs;
+    const inWin = (t2) => {
+      const v = [t2.start, t2.created, t2.due].map((k) => k ? D(k).getTime() : NaN).filter((n) => !Number.isNaN(n));
+      return v.some((n) => n >= from && n <= to);
+    };
+    if (!tasks.some(inWin)) {
+      const pad = 3 * dayMs;
+      from = Math.min(...pts) - pad;
+      to = Math.min(Math.max(...pts) + pad, from + 120 * dayMs);
+    }
+    const span = Math.max(1, Math.round((to - from) / dayMs));
+    const pos = (v) => (v - from) / (span * dayMs) * 100;
+    const byProj = /* @__PURE__ */ new Map();
+    tasks.forEach((t2) => {
+      const k = t2.project || t("\u672A\u5F52\u9879\u76EE");
+      const arr = byProj.get(k);
+      if (arr) arr.push(t2);
+      else byProj.set(k, [t2]);
+    });
+    const rows = Array.from(byProj.entries()).sort((x, y) => y[1].length - x[1].length);
+    const ticks = el("div", "tlt-lane-ticks");
+    ticks.appendChild(el("span", "tlt-lane-gut"));
+    const track = el("div", "tlt-lane-track");
+    let cur = D(new Date(from).toISOString().slice(0, 10));
+    cur = new Date(cur.getFullYear(), cur.getMonth(), 1);
+    const end = new Date(to);
+    while (cur.getTime() <= end.getTime()) {
+      const x = pos(cur.getTime());
+      if (x >= 0 && x <= 100) {
+        const t2 = el("span", "tlt-lane-tick");
+        t2.setCssProps({ left: `${x}%` });
+        t2.textContent = `${cur.getMonth() + 1}\u6708`;
+        track.appendChild(t2);
+      }
+      cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+    }
+    const nowX = pos(asMs(todayISO()));
+    if (nowX >= 0 && nowX <= 100) {
+      const n = el("span", "tlt-lane-today");
+      n.setCssProps({ left: `${nowX}%` });
+      n.title = t("\u4ECA\u5929");
+      track.appendChild(n);
+    }
+    ticks.appendChild(track);
+    box.appendChild(ticks);
+    const body = el("div", "tlt-lane-body");
+    rows.forEach(([proj, list]) => {
+      const row2 = el("div", "tlt-lane");
+      const name = el("div", "tlt-lane-n");
+      name.appendChild(el("span", "tlt-lane-pn", proj));
+      name.appendChild(el("span", "tlt-lane-pc", String(list.length)));
+      const lane = el("div", "tlt-lane-track");
+      list.slice().sort((a2, b2) => String(a2.start || a2.created || a2.due).localeCompare(String(b2.start || b2.created || b2.due))).forEach((t2) => {
+        const sMs = asMs(t2.start || t2.created || t2.due);
+        const eMs = asMs(t2.due);
+        const a = Number.isNaN(sMs) ? Number.isNaN(eMs) ? from : eMs : sMs;
+        const b = Number.isNaN(eMs) ? a : Math.max(a, eMs);
+        const left = pos(a);
+        const width = Math.max(0.7, pos(b + dayMs) - left);
+        if (left > 100 || left + width < 0) return;
+        const onlyDue = !t2.start;
+        const bar = el("span", "tlt-lane-b" + (t2.done ? " done" : "") + (!t2.due && !t2.done ? " open" : "") + (onlyDue ? " dot" : "") + (t2.due && t2.due < todayISO() && !t2.done ? " late" : ""));
+        bar.setCssProps({ left: `${Math.max(0, left + (onlyDue ? width / 2 : 0))}%`, width: `${Math.min(100 - Math.max(0, left), width)}%` });
+        bar.dataset.task = t2.id;
+        bar.title = onlyDue ? `${t2.title}
+${t("\u53EA\u6709\u622A\u6B62\u65E5")}\uFF1A${t2.due}
+${t("\u5199\u4E2A \u{1F6EB} \u5F00\u59CB\u65E5\u5C31\u753B\u6210\u8DE8\u5929\u7684\u6761")}` : `${t2.title}
+${t2.start} \u2192 ${t2.due || t("\u65E0\u622A\u6B62")}`;
+        lane.appendChild(bar);
+      });
+      const nowMk = el("span", "tlt-lane-today soft");
+      nowMk.setCssProps({ left: `${Math.max(0, Math.min(100, nowX))}%` });
+      lane.appendChild(nowMk);
+      row2.append(name, lane);
+      body.appendChild(row2);
+    });
+    box.appendChild(body);
+    box.appendChild(el("div", "tlt-lane-foot", t("\u7EB5\u8F74\uFF1D\u9879\u76EE\uFF0C\u6A2A\u8F74\uFF1D\u5929\uFF1B\u5B9E\u7EBF\u957F\u6761\uFF1D\u8DE8\u5929\u4EFB\u52A1\uFF08\u{1F6EB} \u5F00\u59CB\u65E5 \u2192 \u{1F4C5} \u622A\u6B62\u65E5\uFF09\uFF0C\u5706\u70B9\uFF1D\u53EA\u5199\u4E86\u622A\u6B62\u65E5\u7684\u4EFB\u52A1\uFF1B\u70B9\u4E00\u4E0B\u5F00\u4EFB\u52A1\u8BE6\u60C5\u3002\u7A97\u53E3\uFF1D\u4ECA\u5929\u524D\u540E {a} \u5929\u3002", { a: span })));
+    return box;
+  }
   starMap() {
     const box = el("div", "tlt-star-box");
     const wrap = el("div", "tlt-star-wrap");
@@ -6248,6 +8992,38 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       this.starZoom = Math.max(0.6, Math.min(2.6, next));
       redraw();
     }, { passive: false });
+    const pts = /* @__PURE__ */ new Map();
+    let pinchStart = 0, pinchZoom = 1, pinching = false;
+    const dist2 = () => {
+      const v = Array.from(pts.values());
+      return v.length < 2 ? 0 : Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+    };
+    box.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch") return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
+        pinching = true;
+        pinchStart = dist2();
+        pinchZoom = this.starZoom;
+      }
+    }, true);
+    box.addEventListener("pointermove", (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinching && pinchStart > 8) {
+        this.starZoom = Math.max(0.6, Math.min(2.6, pinchZoom * (dist2() / pinchStart)));
+        redraw();
+      }
+    }, true);
+    const endPt = (e) => {
+      pts.delete(e.pointerId);
+      if (pts.size < 2) {
+        pinching = false;
+        pinchStart = 0;
+      }
+    };
+    box.addEventListener("pointerup", endPt, true);
+    box.addEventListener("pointercancel", endPt, true);
     let dragging = false, sx = 0, sy = 0, px = 0, py = 0;
     svg.addEventListener("pointerdown", (e) => {
       if (e.target.closest("[data-peek],[data-mspeek]")) return;
@@ -6259,6 +9035,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       svg.setPointerCapture(e.pointerId);
     });
     svg.addEventListener("pointermove", (e) => {
+      if (pinching) return;
       if (!dragging) return;
       this.starPan = { x: px + (e.clientX - sx), y: py + (e.clientY - sy) };
       redraw();
@@ -6386,94 +9163,263 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   paneMonth() {
     const p = el("div", "tlt-pane");
     const m = this.tasksInDim();
-    const head = el("div", "tlt-pane-h");
-    const label = { d: t("\u4ECA\u5929"), w: t("\u672C\u5468"), m: t("\u672C\u6708"), q: t("\u672C\u5B63\u5EA6"), all: t("\u5168\u90E8") }[this.taskDim];
-    head.append(el("span", "", t("{l} \xB7 {a} \u903E\u671F / {b} \u8981\u505A / {c} \u5DF2\u5B8C\u6210 / {d} \u5F85\u6392\u671F", { l: label, a: m.late.length, b: m.todo.length, c: m.done.length, d: m.pending.length })));
-    head.appendChild(el("span", "tlt-spacer"));
-    const tags = Array.from(/* @__PURE__ */ new Set(["\u5DE5\u4F5C", "\u4E2A\u4EBA", ...this.store.tasks.flatMap((t2) => t2.tags || [])]));
+    const head = el("div", "tlt-pane-h tlt-task-head");
+    const label = { d: t("\u4ECA\u5929"), run: t("\u5F00\u5C55\u4E2D"), w: t("\u672C\u5468"), m: t("\u672C\u6708"), q: t("\u672C\u5B63\u5EA6"), all: t("\u5168\u90E8") }[this.taskDim];
+    const l1 = el("div", "tlt-th-l1");
+    l1.appendChild(el("span", "tlt-th-dim", label));
+    head.appendChild(l1);
+    const counts = this.taskDim === "run" ? t("{a} \u903E\u671F / {b} \u8FDB\u884C\u4E2D", { a: m.late.length, b: m.todo.length + m.pending.length }) : t(
+      "{a} \u903E\u671F / {b} \u8981\u505A / {c} \u5DF2\u5B8C\u6210 / {d} \u672A\u5206\u914D\u91CC\u7A0B\u7891 / {e} \u5F85\u6392\u671F / {f} \u66F4\u8FDC",
+      { a: m.late.length, b: m.todo.length, c: m.done.length, d: m.orphans.length, e: m.pending.length, f: (m.later ?? []).length }
+    );
+    if (this.tier === "phone") {
+      l1.appendChild(el("span", "tlt-th-cnt", " \xB7 " + counts));
+    } else {
+      const l2 = el("div", "tlt-th-l2");
+      l2.appendChild(el("span", "", counts));
+      head.appendChild(l2);
+    }
+    const inScope = this.store.tasks.filter((t2) => t2.kind === "task" && (!this.proj || t2.project === this.proj));
+    const realTags = Array.from(new Set(this.store.tasks.flatMap((t2) => t2.tags || []))).filter((x) => x !== "\u5DE5\u4F5C" && x !== "\u4E2A\u4EBA");
+    const scopes = ["\u5DE5\u4F5C", "\u4E2A\u4EBA"];
+    if (inScope.some((t2) => t2.scope === "\u672A\u6807\u6CE8")) scopes.push("\u672A\u6807\u6CE8");
+    const countOf = (v) => !v ? inScope.length : scopes.includes(v) ? inScope.filter((t2) => t2.scope === v).length : inScope.filter((t2) => (t2.tags || []).includes(v)).length;
     const tf = el("div", "tlt-seg tlt-tag-seg");
-    [{ v: null, t: t("\u5168\u90E8") }, ...tags.map((t2) => ({ v: t2, t: t2 === "\u5DE5\u4F5C" ? t("\u5DE5\u4F5C") : t2 === "\u4E2A\u4EBA" ? t("\u4E2A\u4EBA") : t2 }))].forEach(({ v: tv, t: t2 }) => {
-      const b = el("button", "tlt-seg-b" + (this.taskTag === tv ? " on" : ""), t2);
+    const mkChip = (tv, label2, tip) => {
+      const b = el("button", "tlt-seg-b" + (this.taskTag === tv ? " on" : ""), `${label2} ${countOf(tv)}`);
       b.dataset.tag = tv ?? "";
+      if (tip) b.title = tip;
       tf.appendChild(b);
-    });
-    head.appendChild(tf);
-    const seg2 = el("div", "tlt-seg tlt-dim-seg");
-    [["d", t("\u4ECA\u5929")], ["w", t("\u672C\u5468")], ["m", t("\u672C\u6708")], ["q", t("\u672C\u5B63\u5EA6")], ["all", t("\u5168\u90E8")]].forEach(([k, t2]) => {
+    };
+    mkChip(null, t("\u5168\u90E8"));
+    scopes.forEach((sc) => mkChip(
+      sc,
+      t(sc),
+      sc === "\u5DE5\u4F5C" ? t("\u53EA\u770B\u663E\u5F0F\u5199\u4E86 [scope:: \u5DE5\u4F5C] \u7684\u4EFB\u52A1") : sc === "\u4E2A\u4EBA" ? t("\u53EA\u770B\u663E\u5F0F\u5199\u4E86 [scope:: \u4E2A\u4EBA] \u7684\u4EFB\u52A1") : t("\u8FD8\u6CA1\u6709\u5F52\u5C5E\u7684\u4EFB\u52A1\uFF08\u6CA1\u5199 [scope::]\uFF0C\u65E7\u4EFB\u52A1\u89C1 tools/backfill-scope.mjs\uFF09")
+    ));
+    realTags.forEach((tg) => mkChip(tg, tg));
+    const l3 = el("div", "tlt-th-l3");
+    l3.appendChild(tf);
+    head.appendChild(l3);
+    const seg2 = el("div", "tlt-seg tlt-tdim");
+    [["d", t("\u4ECA\u5929")], ["run", t("\u5F00\u5C55\u4E2D")], ["w", t("\u672C\u5468")], ["m", t("\u672C\u6708")], ["q", t("\u672C\u5B63\u5EA6")], ["all", t("\u5168\u90E8")]].forEach(([k, t2]) => {
       const b2 = el("button", "tlt-seg-b" + (this.taskDim === k ? " on" : ""), t2);
       b2.dataset.dim = k;
       seg2.appendChild(b2);
     });
-    head.appendChild(seg2);
-    head.appendChild(this.sortControl());
+    const l4 = el("div", "tlt-th-l4");
+    l4.appendChild(seg2);
+    head.appendChild(l4);
+    const l5 = el("div", "tlt-th-l5");
+    l5.appendChild(this.sortControl("task"));
+    head.appendChild(l5);
     p.appendChild(head);
+    if (this.quick) {
+      const f = el("div", "tlt-pane-h");
+      const chip = el(
+        "button",
+        "tlt-qs-filter",
+        t("\u7B5B\u9009\u4E2D\uFF1A{n}", { n: { late: t("\u903E\u671F"), noowner: t("\u672A\u6307\u6D3E"), nodue: t("\u672A\u6392\u671F"), urgent: t("\u7D27\u6025"), monthdue: t("\u672C\u6708\u5230\u671F") }[this.quick] }) + "  \xD7"
+      );
+      chip.dataset.qclear2 = "1";
+      chip.title = t("\u70B9\u4E00\u4E0B\u53D6\u6D88\u8FD9\u4E2A\u7B5B\u9009");
+      f.appendChild(chip);
+      p.appendChild(f);
+    }
     this.qChip(p);
     const selDesc = this.proj ? this.store.projectDesc(this.proj) : "";
     if (selDesc) p.appendChild(el("div", "tlt-pane-sub", selDesc));
-    const groups = [
-      [t("{l}\u903E\u671F", { l: label }), m.late, "#D98B5F"],
-      [t("{l}\u8981\u505A", { l: label }), m.todo, "#5B6CFF"],
-      [t("{l}\u5DF2\u5B8C\u6210", { l: label }), m.done, "#4FB59A"],
-      [t("\u5F85\u6392\u671F\uFF08\u672A\u5206\u914D\u65F6\u95F4\uFF09"), m.pending, "#8B7CF6"]
+    const groups = this.taskDim === "run" ? [
+      ["late", t("\u5DF2\u903E\u671F"), m.late, "#E5534B"],
+      ["wip", t("\u8FDB\u884C\u4E2D"), [...m.todo, ...m.pending], "#5B6CFF"]
+    ] : [
+      // 「逾期」是状态、不受维度限制，所以标签不带前缀；其余带「本月/本周」前缀
+      ["late", t("\u903E\u671F"), m.late, "#E5534B"],
+      ["todo", t("{l}\u8981\u505A", { l: label }), m.todo, "#5B6CFF"],
+      ["done", t("{l}\u5DF2\u5B8C\u6210", { l: label }), m.done, "#4FB59A"],
+      ["orphans", t("\u672A\u5206\u914D\u91CC\u7A0B\u7891"), m.orphans, "#E8B04B"],
+      ["pending", t("\u5F85\u6392\u671F\uFF08\u672A\u5206\u914D\u65F6\u95F4\uFF09"), m.pending, "#8B7CF6"]
     ];
-    groups.forEach(([name, list, color]) => {
+    if (this.taskDim !== "all") groups.push(["later", t("\u66F4\u8FDC"), m.later ?? [], "#45B7C9"]);
+    const openKeys = new Set(this.store.settings.taskGroupsOpen ?? []);
+    const forceOpen = !!this.quick || !!this.q;
+    groups.forEach(([key, name, list, color]) => {
       const g = el("div", "tlt-mgrp");
+      const open = forceOpen || openKeys.has(key);
       const h = el("div", "tlt-mgh");
+      h.dataset.grpk = key;
+      const chev = el("span", "tlt-mgchev");
+      svgIcon(chev, "chev-r", 11);
       const dot = el("span", "tlt-dot");
       dot.style.background = color;
-      h.append(dot, el("span", "", name), el("span", "tlt-mgc", String(list.length)));
+      h.append(chev, dot, el("span", "", name), el("span", "tlt-mgc", String(list.length)));
+      const near = list.map((t2) => t2.due || "").filter(Boolean).sort()[0];
+      if (near) {
+        const nd = el("span", "tlt-mgnear", t("\u6700\u8FD1 {d}", { d: near.slice(5) }));
+        h.appendChild(nd);
+      }
       g.appendChild(h);
-      if (!list.length) g.appendChild(el("div", "tlt-empty", t("\u6CA1\u6709")));
-      this.sortTasks(list).forEach((t2) => g.appendChild(this.taskRow(t2)));
+      const body = el("div", "tlt-mgrp-b");
+      if (!open) g.addClass("shut");
+      if (!list.length) body.appendChild(el("div", "tlt-empty", t("\u6CA1\u6709")));
+      const shown = this.taskDim === "run" ? [...list].sort((x, y) => (x.due || "9999-99-99").localeCompare(y.due || "9999-99-99") || byStartThenName(x, y)) : this.sortTasks(list);
+      const split = key === "todo" ? taskRowSplit(shown) : null;
+      if (split) {
+        split.started.forEach((t2) => body.appendChild(this.taskRow(t2)));
+        const firstStart = split.notStarted.map((t2) => t2.start || "").filter(Boolean).sort()[0];
+        body.appendChild(el(
+          "div",
+          "tlt-sep",
+          t("\u4EE5\u4E0B {n} \u6761\u8FD8\u6CA1\u5F00\u59CB", { n: split.notStarted.length }) + (firstStart ? t("\uFF08{d} \u8D77\uFF09", { d: firstStart.slice(5) }) : "")
+        ));
+        split.notStarted.forEach((t2) => body.appendChild(this.taskRow(t2)));
+      } else {
+        shown.forEach((t2) => body.appendChild(this.taskRow(t2)));
+      }
+      g.appendChild(body);
+      h.addEventListener("click", () => {
+        const cur = new Set(this.store.settings.taskGroupsOpen ?? []);
+        if (cur.has(key)) cur.delete(key);
+        else cur.add(key);
+        this.store.settings.taskGroupsOpen = [...cur];
+        g.classList.toggle("shut");
+        const p2 = this.plugin;
+        void (async () => {
+          try {
+            await p2.saveUiState?.();
+          } catch {
+          }
+        })();
+      });
       p.appendChild(g);
     });
     return p;
   }
   /** 任务视图的维度：本周 / 本月 / 本季度 / 全部 */
   tasksInDim() {
-    const all = this.store.tasks.filter((t2) => t2.kind === "task").filter((t2) => !this.proj || t2.project === this.proj).filter((t2) => !this.q || t2.title.includes(this.q) || (t2.project || "").includes(this.q) || (t2.milestone || "").includes(this.q)).filter((t2) => !this.taskTag || (this.taskTag === "\u5DE5\u4F5C" || this.taskTag === "\u4E2A\u4EBA" ? t2.scope === this.taskTag : (t2.tags || []).includes(this.taskTag)));
+    const all = this.store.tasks.filter((t2) => t2.kind === "task").filter((t2) => !this.proj || t2.project === this.proj).filter((t2) => !this.q || t2.title.includes(this.q) || (t2.project || "").includes(this.q) || (t2.milestone || "").includes(this.q)).filter((t2) => !this.taskTag || (["\u5DE5\u4F5C", "\u4E2A\u4EBA", "\u672A\u6807\u6CE8"].includes(this.taskTag) ? t2.scope === this.taskTag : (t2.tags || []).includes(this.taskTag))).filter((t2) => !this.quick || (this.quick === "late" ? !t2.done && !!t2.due && t2.due < todayISO() : this.quick === "noowner" ? !t2.done && !t2.owners.length : this.quick === "nodue" ? !t2.done && !t2.due : this.quick === "monthdue" ? !t2.done && !!t2.due && t2.due >= todayISO() && inPeriod(t2.due, "m") : !t2.done && (t2.pri || 1) >= 3));
     const dim = this.taskDim;
-    const inDim = (d) => dim === "all" ? true : dim === "d" ? d === todayISO() : !!d && inPeriod(d, dim);
+    const period = dim === "all" || dim === "run" ? "all" : dim;
+    const inDim = (d) => dim === "all" ? true : dim === "d" ? d === todayISO() : !!d && inPeriod(d, period);
     const today = todayISO();
-    const lateIn = (d) => dim === "d" ? d < today : inDim(d);
+    if (dim === "run") {
+      const open = all.filter((t2) => !t2.done && (t2.start || t2.due) && (!t2.start || t2.start <= today));
+      return {
+        late: open.filter((t2) => t2.due && t2.due < today),
+        todo: open.filter((t2) => t2.due && t2.due >= today),
+        done: [],
+        pending: open.filter((t2) => !t2.due)
+      };
+    }
     const doneIn = (t2) => dim === "d" ? t2.doneAt === today || t2.due === today : inDim(t2.due);
+    const noDue = all.filter((t2) => !t2.done && !t2.due);
     return {
-      late: all.filter((t2) => !t2.done && t2.due && t2.due < today && lateIn(t2.due)),
-      todo: all.filter((t2) => !t2.done && t2.due && t2.due >= today && inDim(t2.due)),
+      // 「逾期」不再受维度窗口限制：📅 过了就是逾期，哪怕是上个月的（用户 2026-11-26：
+      // 未完成的活不该因为窗口而整个消失）
+      late: all.filter((t2) => !t2.done && t2.due && t2.due < today),
+      // 「要做」= 📅 落在当前窗口里的 + **已经开工的**（🛫 已到，哪怕 📅 在窗口之外）。
+      // 用户 2026-11-26：今天新建的任务因为 📅 排到下个月，在"本月"视图里五个组一个都不沾、
+      // 整个消失——已经开工的就是"现在的事"，不该被窗口挡住。还没开工、📅 又在窗口外的仍然不进（窗口挡它们）。
+      todo: all.filter((t2) => !t2.done && t2.due && t2.due >= today && (inDim(t2.due) || !!t2.start && t2.start <= today)),
       done: all.filter((t2) => t2.done && doneIn(t2)),
-      pending: all.filter((t2) => !t2.done && !t2.due)
+      // 没里程碑、也没排期：最容易掉地上的那一类，单独列一张清单（不和「待排期」重复）
+      orphans: noDue.filter((t2) => !t2.milestone),
+      pending: noDue.filter((t2) => !!t2.milestone),
+      // 「更远」：📅 在窗口之外的未来活（还没到窗口里的）。单独一组收着，默认折叠；
+      // 这样"未完成的活在任何维度下都看得见"。维度=全部时天然为空，就不画这一组。
+      later: dim === "all" ? [] : all.filter((t2) => !t2.done && !!t2.due && t2.due >= today && !inDim(t2.due))
     };
   }
-  /** 子项进度环：只有带子项的任务才画；点一下就地展开子项 */
+  /**
+   * 子项进度环：只有带子项的任务才画；点一下就地展开子项。
+   * 环里写百分比（不再只是悬停才看得到 3/7）——环＝活干完了多少，时间轨＝日历走了多少。
+   */
   stepRing(t2) {
     const total = t2.steps.length;
     const done = t2.steps.filter((x) => x.done).length;
-    const pct = total ? done / total : 0;
-    const R = 5.5, C = 2 * Math.PI * R;
+    const pct = total ? Math.round(done / total * 100) : 0;
     const ring = el("span", "tlt-stepring" + (t2.done ? " all" : done === total ? " ready" : ""));
     ring.dataset.steps = t2.id;
-    ring.title = t("\u5B50\u9879 {a}/{b}\uFF0C\u70B9\u4E00\u4E0B\u5C55\u5F00", { a: done, b: total });
+    ring.title = t("\u5B50\u9879 {a}/{b}\uFF08{p}%\uFF09\xB7 \u70B9\u4E00\u4E0B\u5C55\u5F00", { a: done, b: total, p: pct });
+    const R = 10.2, C = 2 * Math.PI * R, CX = 13;
     const svg = createSvg("svg");
-    svg.setAttribute("viewBox", "0 0 14 14");
-    svg.setAttribute("width", "14");
-    svg.setAttribute("height", "14");
-    svg.setAttribute("aria-hidden", "true");
-    const circle = (cls) => {
-      const c = createSvg("circle");
-      c.setAttribute("cx", "7");
-      c.setAttribute("cy", "7");
-      c.setAttribute("r", String(R));
-      c.setAttribute("class", cls);
-      return c;
-    };
-    const fg = circle("tlt-sr-fg");
-    fg.setAttribute("stroke-dasharray", C.toFixed(2));
-    fg.setAttribute("stroke-dashoffset", (C * (1 - pct)).toFixed(2));
-    svg.append(circle("tlt-sr-bg"), fg);
+    svg.setAttribute("viewBox", "0 0 26 26");
+    svg.setAttribute("width", "26");
+    svg.setAttribute("height", "26");
+    const bg = createSvg("circle");
+    bg.setAttribute("class", "tlt-sr-bg");
+    bg.setAttribute("cx", String(CX));
+    bg.setAttribute("cy", String(CX));
+    bg.setAttribute("r", String(R));
+    const fg = createSvg("circle");
+    fg.setAttribute("class", "tlt-sr-fg");
+    fg.setAttribute("cx", String(CX));
+    fg.setAttribute("cy", String(CX));
+    fg.setAttribute("r", String(R));
+    fg.setAttribute("stroke-dasharray", String(C));
+    fg.setAttribute("stroke-dashoffset", String(Math.max(0, C * (1 - pct / 100))));
+    const txt = createSvg("text");
+    txt.setAttribute("class", "tlt-sr-t");
+    txt.setAttribute("x", String(CX));
+    txt.setAttribute("y", String(CX + 2.6));
+    txt.setAttribute("text-anchor", "middle");
+    txt.textContent = `${pct}%`;
+    svg.append(bg, fg, txt);
     ring.appendChild(svg);
     return ring;
   }
-  /** 就地展开的子项块：勾选 / 点文字改 / 删 / 回车加一条 */
+  /**
+   * 时间轨：开始 → 截止这条轴上，今天走到哪儿了。
+   * 跟上面的环分工明确——环看"活干完了多少"，这条看"日历走了多少"。
+   * 没填开始日期的按今天算起点（用户口径：只有截止日也算开展中）。
+   * 开始、截止两个日期就住在这条轨道的两端，不再散在标签堆里。
+   */
+  timeRail(t2) {
+    const today = todayISO();
+    const start = t2.start || "";
+    const due = t2.due || "";
+    if (!start && !due) return null;
+    const DAY = 864e5;
+    const days = (x, y) => Math.round((Date.parse(y) - Date.parse(x)) / DAY);
+    const from = start || today;
+    const box = el("span", "tlt-rail" + (t2.done ? " done" : ""));
+    box.appendChild(el("span", "tlt-rail-d", start ? start.slice(5) : t("\u4ECA")));
+    if (due) {
+      const bar = el("span", "tlt-rail-bar");
+      const a = Date.parse(from), b = Date.parse(due);
+      const span = Math.max(1, b - a);
+      const pct = Math.min(100, Math.max(0, Math.round((Date.parse(today) - a) / span * 100)));
+      const fill = el("i");
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      const now = el("span", "tlt-rail-now");
+      now.style.left = pct + "%";
+      bar.appendChild(now);
+      box.appendChild(bar);
+      box.appendChild(el("span", "tlt-rail-d", due.slice(5)));
+    }
+    const left = due ? days(today, due) : 0;
+    const hasStart = !!start;
+    let text, mod = "";
+    if (t2.done) {
+      text = t2.doneAt ? t("\u5B8C\u6210\u4E8E {d}", { d: t2.doneAt.slice(5) }) : t("\u5DF2\u5B8C\u6210");
+    } else if (due && left < 0) {
+      text = t("\u903E\u671F {n} \u5929", { n: -left });
+      mod = "late";
+    } else if (due && left === 0) {
+      text = t("\u4ECA\u5929\u5230\u671F");
+      mod = "warn";
+    } else if (due && hasStart && start > today) {
+      text = t("{n} \u5929\u540E\u5F00\u59CB", { n: days(today, start) });
+    } else if (due) {
+      text = t("\u5269 {n} \u5929", { n: left });
+    } else {
+      text = t("\u8FDB\u884C\u4E2D \xB7 \u7B2C {n} \u5929", { n: Math.max(1, days(start, today) + 1) });
+    }
+    box.appendChild(el("span", "tlt-rail-s" + (mod ? " " + mod : ""), text));
+    box.title = due ? t("\u5F00\u59CB {a} \xB7 \u622A\u6B62 {b} \xB7 \u4ECA\u5929\u8D70\u4E86 {p}%", { a: start || t("\uFF08\u672A\u586B\uFF0C\u6309\u4ECA\u5929\u7B97\uFF09"), b: due, p: Math.min(100, Math.max(0, Math.round((Date.parse(today) - Date.parse(from)) / Math.max(1, Date.parse(due) - Date.parse(from)) * 100))) }) : t("\u5F00\u59CB {a} \xB7 \u6CA1\u6709\u622A\u6B62", { a: start });
+    return box;
+  }
   stepBlock(t2) {
     const box = el("div", "tlt-steps");
     t2.steps.forEach((st, i) => {
@@ -6482,6 +9428,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       cb.dataset.step = `${t2.id}|${i}`;
       const txt = el("span", "tlt-step-t", st.text);
       txt.dataset.steptext = `${t2.id}|${i}`;
+      txt.title = t("\u70B9\u4E00\u4E0B\u6539\u6587\u5B57");
       const del = el("button", "tlt-step-del", "\xD7");
       del.dataset.stepdel = `${t2.id}|${i}`;
       del.title = t("\u5220\u6389\u8FD9\u6761\u5B50\u9879");
@@ -6495,15 +9442,9 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     return box;
   }
   /** 项目菜单：新建里程碑 / 归档项目 / 打开文件 */
-  /** 侧栏窄，排序用一个小菜单 */
+  /** 侧栏窄，排序用一个小菜单（只排项目，跟里程碑/任务互不影响） */
   sidebarSortMenu(anchor) {
-    const mark = (k) => this.sortKey() === k ? this.sortDir() === 1 ? " \u2191" : " \u2193" : "";
-    popMenu(anchor, [
-      { label: t("\u6309\u540D\u79F0") + mark("name"), onClick: () => void this.pickSort("name") },
-      { label: t("\u6309\u521B\u5EFA\u65F6\u95F4") + mark("created"), onClick: () => void this.pickSort("created") },
-      { label: t("\u6309\u622A\u6B62\u65F6\u95F4") + mark("due"), onClick: () => void this.pickSort("due") },
-      { label: t("\u53CD\u5411\u6392\u5217"), onClick: () => void this.pickSort(this.sortKey(), true) }
-    ], "right");
+    this.sortMenu(anchor, "project");
   }
   projectMenu(anchor, p, at) {
     const file = this.app.vault.getAbstractFileByPath(`${this.cfg.tasksFolder}/${p}.md`);
@@ -6540,11 +9481,63 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     else new Notice(t("\u5F53\u524D\u7A97\u53E3\u4E0D\u652F\u6301\u6253\u5F00\u6587\u4EF6"));
   }
   /** 两侧栏折叠：写进设置（重开 Obsidian 也记得），然后重画 */
+  /** 窄档/手机档：收起来的栏用**抽屉**唤出（不占版面、不挤压主区） */
+  openDrawer(kind) {
+    const root = this.contentEl;
+    root.querySelector(".tlt-shade")?.remove();
+    root.querySelector(".tlt-drawer")?.remove();
+    const shade = el("div", "tlt-shade");
+    const panel = el("div", "tlt-drawer" + (kind === "rail" ? " right" : ""));
+    const head = el("div", "tlt-drawer-h");
+    head.appendChild(el("b", "", kind === "side" ? t("\u9879\u76EE\u4E0E\u5217\u8868") : t("\u6D88\u606F")));
+    const x = el("button", "tlt-drawer-x");
+    svgIcon(x, "close", 14);
+    x.title = t("\u5173\u95ED");
+    head.appendChild(x);
+    panel.appendChild(head);
+    const body = el("div", "tlt-drawer-b");
+    body.appendChild(kind === "side" ? this.sidebar(true) : this.rail(true));
+    panel.appendChild(body);
+    const close = () => {
+      shade.remove();
+      panel.remove();
+    };
+    x.onclick = close;
+    shade.onclick = close;
+    root.append(shade, panel);
+  }
+  /** 手机档等：整块内容用全屏浮层看（星图这类"一屏大图"） */
+  openSheet(title, build) {
+    const root = this.contentEl;
+    root.querySelector(".tlt-shade")?.remove();
+    root.querySelector(".tlt-drawer")?.remove();
+    const shade = el("div", "tlt-shade");
+    const panel = el("div", "tlt-drawer sheet");
+    const head = el("div", "tlt-drawer-h");
+    head.appendChild(el("b", "", title));
+    const x = el("button", "tlt-drawer-x");
+    svgIcon(x, "close", 14);
+    x.title = t("\u5173\u95ED");
+    head.appendChild(x);
+    panel.appendChild(head);
+    const body = el("div", "tlt-drawer-b sheet-b");
+    body.appendChild(build());
+    panel.appendChild(body);
+    const close = () => {
+      shade.remove();
+      panel.remove();
+    };
+    x.onclick = close;
+    shade.onclick = close;
+    root.append(shade, panel);
+  }
   async setPanels(patch) {
+    if (patch.sideCollapsed !== void 0) this.manualSide = this.tier;
+    if (patch.railCollapsed !== void 0) this.manualRail = this.tier;
     Object.assign(this.cfg, patch);
     const p = this.plugin;
     try {
-      await p.saveSettings?.();
+      await (p.saveUiState ?? p.saveSettings)?.();
     } catch {
     }
     await this.render();
@@ -6552,7 +9545,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   /** 里程碑菜单：重命名 / 打开详情 / 展开收起 */
   milestoneMenu(anchor, m, at) {
     popMenu(anchor, [
-      { label: t("\u91CD\u547D\u540D\u91CC\u7A0B\u7891"), onClick: () => this.promptRenameMilestone(m) },
+      { label: t("\u7F16\u8F91\u91CC\u7A0B\u7891\u2026"), onClick: () => this.promptRenameMilestone(m) },
       { label: t("\u6253\u5F00\u8BE6\u60C5"), onClick: () => new MilestonePeekModal(this.app, this.store, m, () => {
         this.tab = "ms";
         this.proj = m.project;
@@ -6565,23 +9558,34 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       } }
     ], "right", at);
   }
+  /** 里程碑详情：改名 + 删除（删除不动里面的任务，只把它们变成"不归里程碑"） */
   promptRenameMilestone(m) {
-    new PromptModal(this.app, t("\u91CD\u547D\u540D\u91CC\u7A0B\u7891"), t("\u91CC\u7A0B\u7891\u540D\uFF08\u9879\u76EE\u6587\u4EF6\u91CC\u7684 ## \u5C0F\u8282\uFF09"), async (name) => {
-      const ok = await this.store.renameMilestone(m.project, m.name, name);
-      if (!ok) {
-        new Notice(t("\u6CA1\u6539\u6210\uFF1A\u540D\u5B57\u7A7A\u4E86\u3001\u540C\u540D\u5DF2\u5B58\u5728\uFF0C\u6216\u539F\u6765\u7684\u5C0F\u8282\u5DF2\u4E0D\u5728"));
-        return;
+    new MilestoneModal(this.app, this.store, {
+      name: m.name,
+      project: m.project,
+      tasks: m.tasks || [],
+      onRenamed: (name) => {
+        if (this.expanded.delete(m.name)) this.expanded.add(name);
+      },
+      onChanged: () => {
+        void this.render();
+      },
+      onDeleted: () => {
+        this.expanded.delete(m.name);
+        void this.render();
       }
-      if (this.expanded.delete(m.name)) this.expanded.add(name);
-      await this.store.load();
-      await this.render();
-      new Notice(t("\u5DF2\u91CD\u547D\u540D\u4E3A\uFF1A{n}", { n: name }), 3e3);
-    }, m.name).open();
+    }).open();
   }
   /** 面板跳转入口：切页签 / 维度（可选） */
   async focusOn(opts) {
     if (opts.tab) this.tab = opts.tab;
     if (opts.dim) this.taskDim = opts.dim;
+    this.quick = opts.quick || null;
+    this.staffOnly = opts.staffOnly || null;
+    if (opts.proj !== void 0) {
+      this.proj = opts.proj;
+      this.plugin.setActiveProject(this.proj);
+    }
     await this.render();
   }
   /** 新建任务：已经点了项目 / 里程碑就把它们带上（不用再手选一遍） */
@@ -6624,6 +9628,8 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   taskRow(t2) {
     const r = el("div", "tlt-task" + (t2.done ? " done" : ""));
     r.dataset.task = t2.id;
+    const stateBar = stateBarOf(t2);
+    if (stateBar) r.appendChild(stateBar);
     const cb = el("i", "tlt-cb" + (t2.done ? " on" : ""));
     cb.dataset.ck = t2.id;
     r.appendChild(cb);
@@ -6633,21 +9639,27 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       const pr = el("i", "tlt-pd" + (t2.pri >= 3 ? " u" : ""));
       title.appendChild(pr);
     }
-    title.appendChild(document.createTextNode(t2.title));
+    const tx = el("span", "tlt-task-tx");
+    tx.appendChild(document.createTextNode(t2.title));
+    title.appendChild(tx);
     body.appendChild(title);
     const meta = el("div", "tlt-task-m");
     if (t2.milestone) meta.appendChild(el("span", "tlt-tag", t2.milestone));
-    meta.appendChild(el("span", "", t2.due ? t2.due.slice(5) : t("\u5F85\u6392\u671F")));
+    if (!t2.start && !t2.due) meta.appendChild(el("span", "", t("\u5F85\u6392\u671F")));
     if (t2.est !== void 0) meta.appendChild(el("span", "tlt-wl", `${t2.est} ${t("\u4EBA\u5929")}`));
     else if (t2.wl) meta.appendChild(el("span", "tlt-wl", `${t2.wl}%`));
     if (t2.scope === "\u4E2A\u4EBA") meta.appendChild(el("span", "tlt-tag own", t("\u4E2A\u4EBA")));
+    else if (t2.scope === "\u672A\u6807\u6CE8") meta.appendChild(el("span", "tlt-tag own", t("\u672A\u6807\u6CE8")));
     (t2.tags || []).forEach((tg) => meta.appendChild(el("span", "tlt-tag", tg)));
     if (t2.owners.length) meta.appendChild(el("span", "", t2.owners.join(t("\u3001"))));
     if (t2.files.length) meta.appendChild(el("span", "", `\u25A4 ${t2.files.length}`));
-    if (t2.done && t2.doneAt) meta.appendChild(el("span", "tlt-doneat", t("\u5B8C\u6210 {d}", { d: t2.doneAt.slice(5) })));
-    if (t2.steps.length) meta.appendChild(this.stepRing(t2));
     body.appendChild(meta);
     r.appendChild(body);
+    const aside = el("div", "tlt-task-x");
+    aside.appendChild(t2.steps.length ? this.stepRing(t2) : el("span", "tlt-ringslot"));
+    const rail = this.timeRail(t2);
+    if (rail) aside.appendChild(rail);
+    r.appendChild(aside);
     if (this.expandedSteps.has(t2.id)) r.appendChild(this.stepBlock(t2));
     r.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
@@ -6658,22 +9670,40 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   /* ---------- 人员 ---------- */
   paneStaff() {
     const p = el("div", "tlt-pane");
-    const rows = this.store.staff.map((s) => ({
+    const dim = this.staffDim;
+    const allRows = this.store.staff.map((s) => ({
       s,
-      sat: saturation(this.store.tasks, s.name, this.period, { capacity: s.capacity, days: s.days })
+      sat: workloadBreakdown(this.store.tasks, s.name, dim, { capacity: s.capacity, days: s.days })
     }));
-    const over = rows.filter((r) => r.sat.pct >= 100).length;
-    const idle = rows.filter((r) => r.sat.pct < 60).length;
-    const avg = rows.length ? Math.round(rows.reduce((a, r) => a + r.sat.pct, 0) / rows.length) : 0;
+    const rows = !this.staffOnly ? allRows : allRows.filter((r) => r.sat.hasEst && (this.staffOnly === "busy" ? r.sat.pct >= 100 : r.sat.pct < 60));
+    const over = allRows.filter((r) => r.sat.pct >= 100).length;
+    const idle = allRows.filter((r) => r.sat.pct < 60).length;
+    const avg = allRows.length ? Math.round(allRows.reduce((a, r) => a + r.sat.pct, 0) / allRows.length) : 0;
     const head = el("div", "tlt-pane-h");
-    head.append(el("span", "", t("{n} \u4EBA \xB7 \u5E73\u5747 {a}% \xB7 {o} \u4EBA\u8D85\u8F7D \xB7 {i} \u4EBA\u504F\u95F2", { n: rows.length, a: avg, o: over, i: idle })));
+    head.append(el("span", "", t("{n} \u4EBA \xB7 \u5E73\u5747 {a}% \xB7 {o} \u4EBA\u8D85\u8F7D \xB7 {i} \u4EBA\u504F\u95F2", { n: allRows.length, a: avg, o: over, i: idle })));
     head.appendChild(el("span", "tlt-src", this.cfg.teamFolder));
     head.appendChild(el("span", "tlt-spacer"));
     const add = el("button", "tlt-btn", t("\uFF0B \u6DFB\u52A0\u6210\u5458"));
     add.dataset.addstaff = "1";
     head.appendChild(add);
     p.appendChild(head);
+    const seg2 = el("div", "tlt-seg tlt-dim-seg");
+    [["m", t("\u672C\u6708")], ["nm", t("\u4E0B\u4E2A\u6708")], ["all", t("\u5168\u90E8")]].forEach(([k, label]) => {
+      const b = el("button", "tlt-seg-b" + (dim === k ? " on" : ""), label);
+      b.dataset.staffdim = k;
+      seg2.appendChild(b);
+    });
+    const segRow = el("div", "tlt-pane-h");
+    segRow.appendChild(seg2);
+    if (this.staffOnly) {
+      const chip = el("button", "tlt-qs-filter", t("\u7B5B\u9009\u4E2D\uFF1A{n}", { n: this.staffOnly === "busy" ? t("\u9971\u548C\u4EBA\u5458") : t("\u7A7A\u95F2\u4EBA\u5458") }) + "  \xD7");
+      chip.dataset.qclear3 = "1";
+      chip.title = t("\u70B9\u4E00\u4E0B\u53D6\u6D88\u8FD9\u4E2A\u7B5B\u9009");
+      segRow.appendChild(chip);
+    }
+    p.appendChild(segRow);
     p.appendChild(el("div", "tlt-hint", t("\u6863\u6848\u6765\u81EA crew/<\u59D3\u540D>.md \u7684 frontmatter\u2014\u2014\u5C97\u4F4D\u3001\u4EA7\u80FD\u3001\u5728\u5C97\u5929\u6570\u90FD\u5728\u6587\u4EF6\u91CC\u6539\uFF1BTLT \u53EA\u8BFB\uFF0C\u4EFB\u52A1\u4FA7\u53EA\u8D1F\u8D23\u5206\u914D\u4E0E\u7EDF\u8BA1\u3002")));
+    p.appendChild(el("div", "tlt-hint", dim === "all" ? t("\u53E3\u5F84\u300C\u5168\u90E8\u300D\uFF1A\u6240\u6709\u672A\u5B8C\u6210\u4EFB\u52A1\u90FD\u7B97\uFF0C\u5206\u6BCD\uFF1D\u4E00\u4E2A\u5B63\u5EA6\u7684\u4EA7\u80FD\uFF08\u6BCF\u4EBA {n} \u4EBA\u5929\uFF09\u3002\u540C\u4E00\u5957\u7B97\u6CD5\uFF1A\u4EFB\u52A1\u8981\u586B\u4E86\u5DE5\u4F5C\u91CF\u624D\u8FDB\u5F97\u53BB\u3002", { n: staffWindowDays("all", 5, 100) }) : t("\u767E\u5206\u6BD4\uFF1D{w}\u5185\u672A\u5B8C\u6210\u4EFB\u52A1\u7684\u4EBA\u5929 \xF7 \u8BE5\u6708\u53EF\u7528\u4EBA\u5929\u3002\u4EFB\u52A1\u8981\u540C\u65F6\u6EE1\u8DB3\uFF1A\u6D3E\u7ED9\u4E86\u8FD9\u4E2A\u4EBA\u3001\u6709\u622A\u6B62\u65E5\uFF08\u843D\u5728{w}\uFF09\u3001\u586B\u4E86\u5DE5\u4F5C\u91CF\uFF1B\u7F3A\u54EA\u6837\u5361\u7247\u4E0A\u4F1A\u5199\u51FA\u6765\u3002", { w: dim === "nm" ? t("\u4E0B\u4E2A\u6708") : t("\u672C\u6708") })));
     const grid = el("div", "tlt-staffgrid");
     rows.forEach(({ s, sat }) => {
       const card = el("div", "tlt-scard" + (sat.pct >= 100 ? " hot" : ""));
@@ -6683,7 +9713,8 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       av.style.background = s.color;
       const who = el("div", "tlt-who");
       who.append(el("div", "tlt-sname", s.name), el("div", "tlt-srole", `${s.role || "\u2014"}${s.days < 5 ? t(" \xB7 \u6BCF\u5468 {n} \u5929", { n: s.days }) : ""}`));
-      const pct = el("span", "tlt-spct", String(sat.pct) + "%");
+      const pct = el("span", "tlt-spct", sat.hasEst ? sat.pct + "%" : "\u2014");
+      if (!sat.hasEst) pct.title = t("\u672C\u5468\u671F\u6CA1\u6709\u80FD\u7B97\u7684\u5DE5\u4F5C\u91CF\uFF08\u4EFB\u52A1\u6CA1\u622A\u6B62\u65E5\u6216\u6CA1\u586B\u5DE5\u4F5C\u91CF\uFF09");
       h.append(av, who, pct);
       card.appendChild(h);
       const bar = el("div", "tlt-sbar");
@@ -6693,13 +9724,18 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       else if (sat.pct < 60) fill.addClass("idle");
       bar.appendChild(fill);
       card.appendChild(bar);
-      const list = this.store.tasks.filter((t2) => !t2.done && t2.owners.includes(s.name) && (t2.pw || "m") === this.period);
       const meta = el("div", "tlt-smeta");
       meta.append(
-        el("span", "", t("{n} \u9879\u4EFB\u52A1", { n: list.length })),
+        el("span", "", t("{n} \u9879\u4EFB\u52A1", { n: sat.mine.length })),
+        el("span", "", t("\u672C\u5468\u671F {k} \u9879", { k: sat.inWin.length })),
         el("span", "", t("{a} / {b} \u4EBA\u5929", { a: sat.sum, b: sat.avail }))
       );
       card.appendChild(meta);
+      const gaps = [];
+      if (sat.noEst.length) gaps.push(t("{n} \u9879\u6CA1\u586B\u5DE5\u4F5C\u91CF", { n: sat.noEst.length }));
+      if (dim !== "all" && sat.noDue.length) gaps.push(t("{n} \u9879\u6CA1\u6392\u671F", { n: sat.noDue.length }));
+      if (sat.otherPeriod) gaps.push(t("{n} \u9879\u4E0D\u5728\u672C\u5468\u671F", { n: sat.otherPeriod }));
+      if (gaps.length) card.appendChild(el("div", "tlt-sgap", gaps.join(" \xB7 ")));
       grid.appendChild(card);
     });
     p.appendChild(grid);
@@ -6715,7 +9751,9 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     i.dataset.ideanew = "1";
     const plus = el("button", "tlt-btn lg", t("\uFF0B \u968F\u624B\u8BB0"));
     plus.dataset.ideanewmodal = "1";
-    cap.append(el("span", "tlt-plus", "\u2726"), i, plus);
+    const sp = el("span", "tlt-plus");
+    svgIcon(sp, "spark", 11);
+    cap.append(sp, i, plus);
     p.appendChild(cap);
     p.appendChild(el("div", "tlt-hint", t("\u7528 # \u6253\u6807\u7B7E\uFF0C\u60F3\u6253\u51E0\u4E2A\u6253\u51E0\u4E2A\u3002\u56DE\u8F66\u6536\u5F55\uFF1B\u4E5F\u53EF\u4EE5\u70B9\u300C\uFF0B \u968F\u624B\u8BB0\u300D\u7528\u8868\u5355\u3002")));
     const prev = el("div", "tlt-idea-prev");
@@ -6751,7 +9789,19 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       ideaTags(it).forEach((tg) => h.append(el("span", "tlt-chip-s", tg)));
       if (!ideaTags(it).length) h.append(el("span", "tlt-itype", t("\u672A\u6253\u6807\u7B7E")));
       c.append(h, el("div", "tlt-it", it.title));
-      if (it.body) c.appendChild(el("div", "tlt-ib", it.body));
+      if (it.body) {
+        const b = el("div", "tlt-ib markdown-rendered");
+        void MarkdownRenderer.render(this.app, it.body, b, it.file, this).then(() => {
+          b.querySelectorAll("input[type=checkbox]").forEach((cb, i2) => {
+            cb.removeAttribute("disabled");
+            cb.onclick = (ev) => {
+              ev.preventDefault();
+              void this.checkIdeaBox(it, i2);
+            };
+          });
+        });
+        c.appendChild(b);
+      }
       const meta2 = el("div", "tlt-im");
       meta2.append(el("span", "", it.at));
       c.appendChild(meta2);
@@ -6760,6 +9810,14 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     p.appendChild(grid);
     if (!this.store.ideas.length) p.appendChild(el("div", "tlt-empty", t("\u8FD8\u6CA1\u6709\u968F\u624B\u8BB0\u3002\u4E00\u884C\u5C31\u80FD\u8BB0\uFF0C\u6B63\u6587\u53EF\u4EE5\u6C38\u8FDC\u4E0D\u5199\u3002")));
     return p;
+  }
+  /** 卡片上点待办：翻转正文里第 i 个勾选并写回 */
+  async checkIdeaBox(it, i) {
+    const next = toggleMdCheckbox(it.body || "", i);
+    if (next === it.body) return;
+    it.body = next;
+    await this.store.updateIdea(it);
+    await this.render();
   }
   /* ---------- 里程碑 ---------- */
   /** 随手画：功能预留 */
@@ -6779,16 +9837,619 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     p.appendChild(box);
     return p;
   }
+  /** 一天里每块一个色相：散列取色（稳定），撞了就往下一个顺延，保证相邻/重叠的块不撞色 */
+  hueFor(key, used) {
+    let i = 0;
+    for (let k = 0; k < key.length; k++) i = i * 31 + key.charCodeAt(k) >>> 0;
+    let h = BLK_PALETTE[i % BLK_PALETTE.length];
+    let guard = 0;
+    while (used.has(h) && guard < BLK_PALETTE.length) {
+      h = BLK_PALETTE[(BLK_PALETTE.indexOf(h) + 1) % BLK_PALETTE.length];
+      guard += 1;
+    }
+    used.add(h);
+    return h;
+  }
+  /**
+   * 时间段重叠的块并排显示，互不遮挡。
+   * 做法：按开始时间扫一遍——每个块放进"最早空出来的那条车道"，
+   * 同一簇（互相重叠的一串）共用车道数，最后每块拿到 lane / lanes。
+   */
+  laneLayout(items) {
+    const res = items.map(() => ({ lane: 0, lanes: 1 }));
+    const order = items.map((_, i) => i).sort((x, y) => items[x].a - items[y].a || items[x].b - items[y].b);
+    let cluster = [];
+    let clusterEnd = -1;
+    let laneEnds = [];
+    const flush = () => {
+      const n = Math.max(1, laneEnds.length);
+      cluster.forEach((i) => {
+        res[i].lanes = n;
+      });
+      cluster = [];
+      laneEnds = [];
+      clusterEnd = -1;
+    };
+    for (const i of order) {
+      const it = items[i];
+      if (cluster.length && it.a >= clusterEnd) flush();
+      let L = laneEnds.findIndex((end) => end <= it.a);
+      if (L < 0) {
+        L = laneEnds.length;
+        laneEnds.push(it.b);
+      } else laneEnds[L] = it.b;
+      res[i].lane = L;
+      cluster.push(i);
+      clusterEnd = Math.max(clusterEnd, it.b);
+    }
+    if (cluster.length) flush();
+    return res;
+  }
+  /** 某天的所有日程块：计划块（排期日优先）+ 记录块，按开始时间排 */
+  blocksOn(date) {
+    const plans = this.store.tasks.filter((t2) => t2.st && dayOfBlock(t2) === date).map((t2) => ({
+      kind: "plan",
+      item: t2,
+      title: t2.title,
+      a: hhmmToMin(t2.st) || 9 * 60,
+      b: hhmmToMin(t2.en) || (hhmmToMin(t2.st) || 9 * 60) + 60,
+      st: t2.st,
+      en: t2.en,
+      done: t2.done
+    }));
+    const tEvents = [];
+    const recs = [];
+    this.store.logs.filter((l) => l.due === date).forEach((l) => {
+      const base = {
+        item: l,
+        title: l.title,
+        a: hhmmToMin(l.st) || 9 * 60,
+        b: hhmmToMin(l.en) || (hhmmToMin(l.st) || 9 * 60) + 60,
+        st: l.st,
+        en: l.en
+      };
+      if (!l.taskFile) {
+        recs.push({ kind: "log", ...base, done: false });
+        return;
+      }
+      const t2 = this.store.tasks.find((x) => x.file === l.taskFile && x.title === l.title) ?? this.store.tasks.find((x) => x.file === l.taskFile);
+      if (!t2) {
+        recs.push({ kind: "log", ...base, done: false });
+        return;
+      }
+      const doneDay = t2.doneAt || "";
+      tEvents.push({
+        kind: "tevent",
+        ...base,
+        task: t2,
+        done: t2.done,
+        missed: t2.done && !!doneDay && doneDay > l.due
+        // 完成日在这天之后 → 那天排了没做完
+      });
+    });
+    return [...plans, ...tEvents, ...recs].sort((x, y) => x.a - y.a || x.b - y.b);
+  }
+  /** 一整年每天的块数（年视图热力图用；一次算好，别一天一天去扫） */
+  yearCounts(year) {
+    const map = /* @__PURE__ */ new Map();
+    const bump = (d) => {
+      if (d && d.startsWith(`${year}-`)) map.set(d, (map.get(d) || 0) + 1);
+    };
+    this.store.tasks.filter((t2) => t2.st).forEach((t2) => bump(dayOfBlock(t2)));
+    this.store.logs.forEach((l) => bump(l.due));
+    return map;
+  }
+  /** 打开一块日程对应的详情 */
+  openBlock(b) {
+    if (b.kind === "plan") new TaskModal(this.app, this.store, b.item, () => this.refresh()).open();
+    else if (b.kind === "tevent" && b.task) new TaskModal(this.app, this.store, b.task, () => this.refresh()).open();
+    else new LogModal(this.app, this.store, b.item, () => this.refresh()).open();
+  }
+  /** 日历顶部的档位切换 + 导航标签 */
+  calBar() {
+    const p = this.store.settings.weekStart === 0 ? 0 : 1;
+    const sel = this.viewDate;
+    const bar = el("div", "tlt-dbar");
+    const seg2 = el("div", "tlt-seg tlt-calview");
+    [["d", t("\u65E5")], ["w", t("\u5468")], ["m", t("\u6708")], ["y", t("\u5E74")]].forEach(([k, label]) => {
+      const b = el("button", "tlt-seg-b" + (this.calView === k ? " on" : ""), label);
+      b.dataset.calview = k;
+      seg2.appendChild(b);
+    });
+    bar.appendChild(seg2);
+    const prev = el("button", "tlt-dnav");
+    svgIcon(prev, "chev-l", 13);
+    prev.dataset.dnav = "-1";
+    const next = el("button", "tlt-dnav");
+    svgIcon(next, "chev-r", 13);
+    next.dataset.dnav = "1";
+    const lab = el("div", "tlt-dlabel");
+    if (this.calView === "d") {
+      const dl = D(sel);
+      lab.append(t("{m} \u6708 {d} \u65E5", { m: dl.getMonth() + 1, d: dl.getDate() }));
+      lab.createEl("em", { text: t("\u5468{w}", { w: weekday2(dl.getDay()) }) + (sel === todayISO() ? t(" \xB7 \u4ECA\u5929") : "") });
+    } else if (this.calView === "w") {
+      const days = weekDays(sel, p);
+      const a = D(days[0]), b = D(days[6]);
+      if (this.tier === "phone") {
+        lab.append(t("{m} \u6708 {d} \u65E5\u2013{d2} \u65E5", { m: a.getMonth() + 1, d: a.getDate(), d2: b.getDate() }));
+        lab.createEl("em", { text: t("\u7B2C {w} \u5468", { w: isoWeek(days[0]) }) });
+      } else {
+        lab.append(t("{y} \u5E74 {m} \u6708 {d} \u65E5", { y: a.getFullYear(), m: a.getMonth() + 1, d: a.getDate() }));
+        lab.createEl("em", { text: t("\u5230 {m} \u6708 {d} \u65E5\uFF08\u7B2C {w} \u5468\uFF09", { m: b.getMonth() + 1, d: b.getDate(), w: isoWeek(days[0]) }) });
+      }
+    } else if (this.calView === "m") {
+      const dl = D(sel);
+      lab.append(t("{y} \u5E74 {m} \u6708", { y: dl.getFullYear(), m: dl.getMonth() + 1 }));
+      const inMonth = monthGrid(sel, p).filter((k) => k.startsWith(`${dl.getFullYear()}-${String(dl.getMonth() + 1).padStart(2, "0")}-`));
+      lab.createEl("em", { text: t("{n} \u6761\u65E5\u7A0B", { n: inMonth.reduce((n, k) => n + this.blocksOn(k).length, 0) }) });
+    } else {
+      const dl = D(sel);
+      lab.append(t("{y} \u5E74", { y: dl.getFullYear() }));
+      lab.createEl("em", { text: t("{n} \u6761\u65E5\u7A0B", { n: [...this.yearCounts(dl.getFullYear()).values()].reduce((a, b) => a + b, 0) }) });
+    }
+    const todayBtn = el("button", "tlt-btn", t("\u56DE\u5230\u4ECA\u5929"));
+    todayBtn.dataset.today = "1";
+    bar.append(prev, lab, next, todayBtn, el("span", "tlt-spacer"));
+    if (this.calView === "d") {
+      bar.appendChild(el("span", "tlt-dhint", t("{a} \u6761\u8BB0\u5F55 \xB7 {b} \u672A\u6392", { a: this.logsOn(sel).length, b: this.unscheduled(sel).length })));
+    }
+    return bar;
+  }
+  /**
+   * 周视图：7 列 × 同一条时间轴，列头可点（切到那天）。
+   * 块的写法照 macOS 日历：标题 + 起止时间；计划块实线左边条、记录块虚线。
+   */
+  /**
+   * 周视图：整块（{DAY_FROM/60} 点到 {DAY_TO/60} 点）尽量一屏放下。
+   * 做法是先量"这个格子还能占多高"，再由它反推每小时多少像素（44–80 之间），
+   * 这样全屏时不用滚、小窗口里也不至于挤成一条。
+   */
+  paneCalWeek() {
+    const hours = (DAY_TO - DAY_FROM) / 60;
+    const p = el("div", "tlt-pane");
+    const start = this.store.settings.weekStart === 0 ? 0 : 1;
+    const days = weekDays(this.viewDate, start);
+    const HOUR = HOUR_css(), GUTTER2 = 52;
+    p.appendChild(this.rhythm());
+    p.appendChild(this.calBar());
+    const phone = this.tier === "phone";
+    const head = el("div", "tlt-whead");
+    head.appendChild(el("div", "tlt-wgut"));
+    days.forEach((k) => {
+      const d = D(k);
+      const c = el("div", "tlt-wd" + (k === todayISO() ? " today" : "") + (phone && k === this.viewDate ? " sel" : ""));
+      c.dataset.day = k;
+      c.dataset.goday = "1";
+      c.append(el("span", "tlt-wdw", weekday2(d.getDay())), el("span", "tlt-wdn", String(d.getDate())));
+      if (phone) {
+        const n = this.blocksOn(k).length;
+        c.appendChild(el("span", "tlt-wdn2", n ? String(n) : ""));
+      }
+      head.appendChild(c);
+    });
+    const scroll = el("div", "tlt-wscroll");
+    if (phone) scroll.appendChild(head);
+    else p.appendChild(head);
+    p.appendChild(scroll);
+    scroll.addEventListener("scroll", () => {
+      if (scroll.scrollTop <= 4) return;
+      this.weekScroll = { day: this.viewDate, top: scroll.scrollTop };
+    }, { passive: true });
+    scroll.style.height = `${HOUR * hours + 8}px`;
+    this.renderedWeek = this.viewDate;
+    if (this.scrollToMin !== null) {
+      this.focusPending = this.scrollToMin;
+      this.focusTop = false;
+    } else if (this.weekScroll && this.weekScroll.day === this.viewDate) {
+      scroll.dataset.scrollTop = String(Math.max(0, this.weekScroll.top));
+      this.focusPending = null;
+    } else {
+      this.focusPending = WEEK_FOCUS_MIN;
+      this.focusTop = true;
+    }
+    this.scrollToMin = null;
+    const inner = el("div", "tlt-winner");
+    inner.style.height = `${(DAY_TO - DAY_FROM) / 60 * HOUR}px`;
+    for (let mnt = DAY_FROM; mnt < DAY_TO; mnt += 60) {
+      const h = el("div", "tlt-hour");
+      h.style.top = `${(mnt - DAY_FROM) / 60 * HOUR}px`;
+      h.appendChild(el("span", "", minToHHMM(mnt)));
+      inner.appendChild(h);
+    }
+    const cols = el("div", "tlt-wcols");
+    cols.appendChild(el("div", "tlt-wgut2"));
+    inner.appendChild(cols);
+    days.forEach((k) => {
+      const col = el("div", "tlt-wcol" + (k === todayISO() ? " today" : ""));
+      col.dataset.day = k;
+      cols.appendChild(col);
+      const blocks = this.blocksOn(k);
+      const lay = this.laneLayout(blocks.map((x) => ({ a: x.a, b: x.b })));
+      blocks.forEach((x, i) => {
+        const { lane, lanes } = lay[i];
+        const blk = el("div", `tlt-wblk ${x.kind}` + (x.done ? " done" : "") + (lanes > 1 ? " lane" : ""));
+        blk.dataset.task = x.kind === "plan" ? x.item.id : "";
+        blk.dataset.log = x.kind === "log" ? x.item.id : "";
+        blk.dataset.day = k;
+        blk.style.top = `${(x.a - DAY_FROM) / 60 * HOUR}px`;
+        blk.style.height = `${Math.max(24, (x.b - x.a) / 60 * HOUR)}px`;
+        if (lanes > 1) {
+          blk.style.left = `calc((100% - 3px) * ${(lane / lanes).toFixed(4)})`;
+          blk.style.width = `calc((100% - 3px) / ${lanes} - 2px)`;
+        }
+        blk.style.setProperty("--hue", this.hueFor(x.item.id, /* @__PURE__ */ new Set()));
+        const whpx = Math.max(24, (x.b - x.a) / 60 * HOUR);
+        if (whpx < 26) blk.classList.add("tlt-wblk-short");
+        else if (whpx < 40) blk.classList.add("tlt-wblk-tight");
+        blk.title = `${x.title}
+${x.st || ""}${x.en ? "\u2013" + x.en : ""} \xB7 ${x.kind === "log" ? t("\u8BB0\u5F55") : t("\u8BA1\u5212")}`;
+        blk.append(
+          el("b", "tlt-wbt", x.title),
+          el("span", "tlt-wbm", `${x.st || ""}${x.en ? "\u2013" + x.en : ""}`)
+        );
+        blk.appendChild(el("span", "tlt-wgrip"));
+        this.wireWeekDrag(blk, x, k);
+        col.appendChild(blk);
+      });
+    });
+    scroll.appendChild(inner);
+    p.appendChild(scroll);
+    window.setTimeout(() => this.fitCalendarHeight(), 30);
+    return p;
+  }
+  /** 周视图里拖块：上下改时间、左右换天（任务→改排期日；完成的连带把完成日挪过去；记录→换到那天的记录里） */
+  wireWeekDrag(blk, x, day) {
+    let mode = null;
+    let moved = false;
+    let y0 = 0, x0 = 0, a0 = x.a, b0 = x.b;
+    let curA = x.a, curB = x.b, shiftDay = 0;
+    const col = blk.parentElement;
+    const colW = () => {
+      const w = col ? col.getBoundingClientRect().width : 0;
+      return w > 8 ? w : 120;
+    };
+    const dayAt = (dx) => {
+      const start = this.store.settings.weekStart === 0 ? 0 : 1;
+      const days = weekDays(this.viewDate, start);
+      const idx = days.indexOf(day);
+      const move = Math.round(dx / colW());
+      return days[Math.max(0, Math.min(6, idx + move))] || day;
+    };
+    const onMove = (ev) => {
+      if (!mode) return;
+      ev.preventDefault();
+      const dy = ev.clientY - y0;
+      const dx = ev.clientX - x0;
+      if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+      const snap = (m) => Math.round(m / 15) * 15;
+      if (mode === "resize") {
+        curB = Math.max(a0 + 15, Math.min(DAY_END_WRITE, snap(b0 + dy / HOUR_css() * 60)));
+        blk.style.height = `${Math.max(16, (curB - a0) / 60 * HOUR_css())}px`;
+        return;
+      }
+      curA = Math.max(DAY_FROM, Math.min(DAY_TO - 15, snap(a0 + dy / HOUR_css() * 60)));
+      blk.style.top = `${(curA - DAY_FROM) / 60 * HOUR_css()}px`;
+      const target = dayAt(dx);
+      shiftDay = target === day ? 0 : (D(target).getTime() - D(day).getTime()) / 864e5;
+      blk.classList.toggle("shifting", shiftDay !== 0);
+    };
+    const onUp = (ev) => {
+      if (mode === "resize") {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        blk.classList.remove("dragging", "shifting");
+        const wasResize = curB !== b0;
+        mode = null;
+        if (wasResize) {
+          void (async () => {
+            if (x.kind === "plan") await this.store.setField(x.item, "en", minToHHMM(curB));
+            else await this.store.setLogTime(x.item, minToHHMM(curA), minToHHMM(curB));
+            new Notice(t("\u5DF2\u6539\u5230 {a}\u2013{b}", { a: minToHHMM(curA), b: minToHHMM(curB) }), 2500);
+            await this.refresh();
+          })();
+        }
+        return;
+      }
+      if (mode && !moved) {
+        mode = null;
+        blk.removeClass("dragging");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        return;
+      }
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (!mode) return;
+      mode = null;
+      blk.classList.remove("dragging", "shifting");
+      void (async () => {
+        const st = minToHHMM(curA), en = minToHHMM(curA + (b0 - a0));
+        if (x.kind === "plan") {
+          if (shiftDay) {
+            const target = addDays(day, shiftDay);
+            await this.store.setField(x.item, "plan", target);
+            if (x.item.done) await this.store.setDoneAt({ ...x.item, plan: target }, target);
+          }
+          if (curA !== a0 || shiftDay) {
+            await this.store.setField(x.item, "st", st);
+            await this.store.setField(x.item, "en", en);
+          }
+          if (shiftDay || curA !== a0) new Notice(shiftDay ? t("\u5DF2\u632A\u5230 {d} {a}\u2013{b}", { d: addDays(day, shiftDay), a: st, b: en }) : t("\u5DF2\u6539\u5230 {a}\u2013{b}", { a: st, b: en }), 2500);
+        } else {
+          if (shiftDay) await this.store.moveLogToDate(x.item, addDays(day, shiftDay));
+          await this.store.setLogTime(x.item, st, en);
+          if (shiftDay || curA !== a0) new Notice(shiftDay ? t("\u8BB0\u5F55\u5DF2\u632A\u5230 {d}", { d: addDays(day, shiftDay) }) : t("\u5DF2\u6539\u5230 {a}\u2013{b}", { a: st, b: en }), 2500);
+        }
+        await this.refresh();
+      })();
+    };
+    blk.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      mode = ev.target.classList.contains("tlt-wgrip") ? "resize" : "move";
+      y0 = ev.clientY;
+      x0 = ev.clientX;
+      a0 = x.a;
+      b0 = x.b;
+      curA = x.a;
+      curB = x.b;
+      blk.classList.add("dragging");
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    blk.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (moved) {
+        moved = false;
+        return;
+      }
+      this.openBlock(x);
+    });
+    blk.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.blockMenu(x.kind, x.item, { x: ev.clientX, y: ev.clientY });
+    });
+  }
+  /**
+   * 月视图：6×7 格，每格最多 4 行（前 3 条 + 「+N 个」）。
+   * 格子里只做"看一眼密度 + 点开详情"，不给拖拽（macOS 也是切到日/周再动）。
+   */
+  /** 新建里程碑：当前选了项目就直接起名；没选就先问是哪个项目 */
+  async newMilestone() {
+    const proj = this.proj;
+    if (!proj) {
+      await newMilestoneFlow(this.app, this.store, () => this.render());
+      return;
+    }
+    new PromptModal(this.app, t("\u65B0\u5EFA\u91CC\u7A0B\u7891"), t("\u91CC\u7A0B\u7891\u540D\uFF08\u9879\u76EE\u6587\u4EF6\u91CC\u7684 ## \u5C0F\u8282\uFF09"), async (name) => {
+      const ok = await this.store.addMilestone(proj, name);
+      if (!ok) {
+        new Notice(t("\u6CA1\u52A0\u6210\uFF1A\u540D\u5B57\u7A7A\u4E86\uFF0C\u6216\u8005\u8FD9\u4E2A\u91CC\u7A0B\u7891\u5DF2\u7ECF\u5728\u4E86"));
+        return;
+      }
+      await this.store.load();
+      await this.render();
+      new Notice(t("\u5DF2\u5728 {p} \u52A0\u4E86\u91CC\u7A0B\u7891\uFF1A{n}", { p: proj, n: name }));
+    }).open();
+  }
+  paneCalMonth() {
+    const p = el("div", "tlt-pane");
+    const start = this.store.settings.weekStart === 0 ? 0 : 1;
+    const sel = D(this.viewDate);
+    const monthKey = `${sel.getFullYear()}-${String(sel.getMonth() + 1).padStart(2, "0")}`;
+    p.appendChild(this.rhythm());
+    p.appendChild(this.calBar());
+    const grid = el("div", "tlt-mgrid");
+    const head = el("div", "tlt-mhead");
+    for (let i = 0; i < 7; i++) head.appendChild(el("div", "tlt-mhd", weekday2((start + i) % 7)));
+    p.appendChild(head);
+    monthGrid(this.viewDate, start).forEach((k) => {
+      const d = D(k);
+      const cell = el("div", "tlt-mcell" + (k.startsWith(monthKey) ? "" : " out") + (k === todayISO() ? " today" : "") + (k === this.viewDate ? " sel" : ""));
+      cell.dataset.day = k;
+      const num = el("div", "tlt-mdnum");
+      num.dataset.goday = "1";
+      num.append(el("span", "", String(d.getDate())));
+      const blocks = this.blocksOn(k);
+      if (blocks.length) num.appendChild(el("span", "tlt-mdc", t("{n} \u6761", { n: blocks.length })));
+      cell.appendChild(num);
+      const list = el("div", "tlt-mlist");
+      const shown = blocks.slice(0, blocks.length > 4 ? 4 : blocks.length);
+      shown.forEach((b) => {
+        const row2 = el("div", "tlt-mrow " + b.kind + (b.done ? " done" : ""));
+        row2.style.setProperty("--hue", this.hueFor(b.item.id, /* @__PURE__ */ new Set()));
+        row2.append(el("span", "tlt-mrt", b.st ? b.st : t("\u5168\u5929")), el("span", "tlt-mrn", b.title));
+        row2.title = `${b.title}
+${b.st || ""}${b.en ? "\u2013" + b.en : ""}`;
+        row2.onclick = (ev) => {
+          ev.stopPropagation();
+          this.openBlock(b);
+        };
+        list.appendChild(row2);
+      });
+      if (blocks.length > 4) {
+        const more = el("div", "tlt-mmore", t("+{n} \u4E2A", { n: blocks.length - shown.length }));
+        more.title = blocks.slice(shown.length).map((b) => b.title).join("\n");
+        more.onclick = (ev) => {
+          ev.stopPropagation();
+          this.viewDate = k;
+          this.calView = "d";
+          void this.render();
+        };
+        list.appendChild(more);
+      }
+      cell.appendChild(list);
+      grid.appendChild(cell);
+    });
+    p.appendChild(grid);
+    return p;
+  }
+  /**
+   * 年视图：一整年铺成一张热力图——**一列一周、一行一周里的第几天**（GitHub 那种）。
+   * 好处是 53 周 × 7 天只占一百来像素高，正常窗口一屏放得下，不用滚；
+   * 窗口窄了才会横向滚动，那时自动把**当月**带到中间来。
+   * 颜色四档：空 / 1–2 条 / 3–4 条 / 5 条以上。
+   */
+  paneCalYear() {
+    const p = el("div", "tlt-pane");
+    const year = D(this.viewDate).getFullYear();
+    const start = this.store.settings.weekStart === 0 ? 0 : 1;
+    const counts = this.yearCounts(year);
+    const lvl = (n) => n === 0 ? 0 : n <= 2 ? 1 : n <= 4 ? 2 : 3;
+    p.appendChild(this.rhythm());
+    p.appendChild(this.calBar());
+    const legend = el("div", "tlt-ylg");
+    legend.append(
+      el("span", "", t("\u6DE1\uFF1D\u6CA1\u6709\u65E5\u7A0B\uFF0C\u8D8A\u6DF1\u8D8A\u5FD9\uFF1A")),
+      el("i", "tlt-ycell lg l0"),
+      el("span", "tlt-ylgt", t("1\u20132 \u6761")),
+      el("i", "tlt-ycell lg l1"),
+      el("span", "tlt-ylgt", t("3\u20134 \u6761")),
+      el("i", "tlt-ycell lg l2"),
+      el("span", "tlt-ylgt", t("5 \u6761\u4EE5\u4E0A")),
+      el("i", "tlt-ycell lg l3"),
+      el("span", "tlt-ylgt", t("\uFF08\u70B9\u67D0\u5929\u8FDB\u90A3\u4E00\u5929\uFF09"))
+    );
+    p.appendChild(legend);
+    const jan1 = `${year}-01-01`, dec31 = `${year}-12-31`;
+    const firstDay = weekStartOf(jan1, start);
+    const lastDay = addDays(weekStartOf(dec31, start), 6);
+    const weeks = [];
+    for (let d = firstDay; d <= lastDay; d = addDays(d, 7)) {
+      weeks.push(Array.from({ length: 7 }, (_, i) => addDays(d, i)));
+    }
+    const scroll = el("div", "tlt-yheat-scroll");
+    const heat = el("div", "tlt-yheat");
+    const mrow = el("div", "tlt-yhrow tlt-yhm");
+    mrow.appendChild(el("i", "tlt-yhgut"));
+    const monthAt = /* @__PURE__ */ new Map();
+    weeks.forEach((w, i) => {
+      w.forEach((k) => {
+        if (!k.startsWith(`${year}-`)) return;
+        const m = Number(k.slice(5, 7));
+        if (!monthAt.has(m)) monthAt.set(m, i);
+      });
+    });
+    weeks.forEach((_, i) => {
+      const m = [...monthAt.entries()].find(([, col]) => col === i)?.[0];
+      mrow.appendChild(el("i", "tlt-yhmtxt", m ? t("{n} \u6708", { n: m }) : ""));
+    });
+    heat.appendChild(mrow);
+    for (let row2 = 0; row2 < 7; row2++) {
+      const r = el("div", "tlt-yhrow");
+      r.appendChild(el("i", "tlt-yhgut", weekday2((start + row2) % 7)));
+      weeks.forEach((w) => {
+        const k = w[row2];
+        const inYear = k.startsWith(`${year}-`);
+        const n = counts.get(k) || 0;
+        const cell = el("i", `tlt-ycell l${lvl(n)}` + (inYear ? " in" : " out") + (k === todayISO() ? " today" : ""));
+        cell.dataset.day = k;
+        cell.title = `${k} \xB7 ${n ? t("{n} \u6761\u65E5\u7A0B", { n }) : t("\u6CA1\u6709\u65E5\u7A0B")}`;
+        r.appendChild(cell);
+      });
+      heat.appendChild(r);
+    }
+    scroll.appendChild(heat);
+    p.appendChild(scroll);
+    const centerOnMonth = () => {
+      try {
+        const box = this.contentEl.querySelector(".tlt-yheat-scroll");
+        if (!box) return 0;
+        const mid = `${year}-${String(D(this.viewDate).getMonth() + 1).padStart(2, "0")}-15`;
+        const cur = box.querySelector(`.tlt-ycell[data-day="${mid}"]`);
+        const row2 = box.querySelector(".tlt-yhrow:not(.tlt-yhm)");
+        const need = row2 ? row2.scrollWidth : box.scrollWidth;
+        if (!cur || need <= box.clientWidth + 4) return 0;
+        const r = cur.getBoundingClientRect(), b = box.getBoundingClientRect();
+        const delta = r.left + r.width / 2 - (b.left + b.width / 2);
+        if (Math.abs(delta) < 2) return 0;
+        box.scrollLeft = Math.max(0, box.scrollLeft + delta);
+        return Math.abs(delta);
+      } catch {
+        return 0;
+      }
+    };
+    window.setTimeout(() => {
+      if (centerOnMonth() > 60) window.setTimeout(centerOnMonth, 240);
+    }, 40);
+    return p;
+  }
+  /**
+   * 周视图挂进 DOM 之后：把滚动壳撑到"能用多少用多少"的高度（内部自己滚）。
+   * 刻度固定 56px/小时——不再为了塞进一屏把每小时压到 30 出头（那样早晚时段全糊在一起，用户看不到）。
+   */
+  /**
+   * 日历定位：把"要看的时刻"放到视口 42% 处（居中偏上）。
+   * 单独一拍再做——高度、滚动壳都是异步稳下来的，同步阶段算出来的位置会偏。
+   */
+  applyCalendarFocus() {
+    const focus = this.focusPending;
+    if (focus === null) return;
+    const box = this.contentEl.querySelector(".tlt-daygrid") ?? this.contentEl.querySelector(".tlt-wscroll");
+    if (!box) {
+      if (this.focusTries++ < 20) window.setTimeout(() => this.applyCalendarFocus(), 150);
+      else this.focusTries = 0;
+      return;
+    }
+    if (box.clientHeight < 80) {
+      if (this.focusTries++ < 20) window.setTimeout(() => this.applyCalendarFocus(), 150);
+      else this.focusTries = 0;
+      return;
+    }
+    this.focusTries = 0;
+    const perHour = box.classList.contains("tlt-daygrid") ? HOUR_PX : HOUR_css();
+    const target = Math.max(0, (focus - DAY_FROM) / 60 * perHour - (this.focusTop ? 0 : box.clientHeight * 0.42));
+    if (Math.abs(box.scrollTop - target) > 2) box.scrollTop = target;
+    if (target > 40 && box.scrollTop < 8) {
+      if (this.focusTries++ < 24) {
+        window.requestAnimationFrame(() => this.applyCalendarFocus());
+        window.setTimeout(() => this.applyCalendarFocus(), 120);
+      } else this.focusTries = 0;
+      return;
+    }
+    this.focusTries = 0;
+    this.focusPending = null;
+  }
+  /** 视图拿到/换掉真实尺寸时（Obsidian 会调）：高度重算 + 补做一次"定位到现在" */
+  onResize() {
+    this.fitCalendarHeight();
+    this.reapplyStoredScroll();
+    this.applyCalendarFocus();
+  }
+  fitCalendarHeight() {
+    const work = this.contentEl.querySelector(".tlt-work");
+    if (!work) return;
+    if (work.clientHeight < 200) return;
+    const sc = this.tier === "phone" ? null : this.contentEl.querySelector(".tlt-wscroll");
+    if (sc) {
+      const room = work.clientHeight - (sc.getBoundingClientRect().top - work.getBoundingClientRect().top) - 32;
+      const box = Math.max(320, room);
+      if (Math.abs(box - sc.clientHeight) > 4) sc.style.height = `${box}px`;
+    }
+    const day = this.tier === "phone" ? null : this.contentEl.querySelector(".tlt-daygrid");
+    if (day) {
+      const room = work.clientHeight - (day.getBoundingClientRect().top - work.getBoundingClientRect().top) - 32;
+      const box = Math.max(420, room);
+      if (Math.abs(box - day.clientHeight) > 4) day.style.height = `${box}px`;
+    }
+  }
   paneMilestones() {
     const p = el("div", "tlt-pane");
     const ms = this.store.milestones(this.proj || void 0).filter((m) => !this.q || m.name.includes(this.q) || (m.project || "").includes(this.q) || m.tasks.some((t2) => t2.title.includes(this.q)));
-    const isDone = (m) => m.tasks.length > 0 && m.tasks.every((t2) => t2.done);
+    const isDone = (m) => this.store.milestoneDone(m);
     const active = ms.filter((m) => !isDone(m));
     const finished = ms.filter(isDone);
     const head = el("div", "tlt-pane-h");
     head.append(el("span", "", t("{a} \u4E2A\u91CC\u7A0B\u7891 \xB7 {b} \u5F00\u5C55\u4E2D \xB7 {c} \u5DF2\u5B8C\u6210", { a: ms.length, b: active.length, c: finished.length })));
     head.appendChild(el("span", "tlt-spacer"));
-    head.appendChild(this.sortControl());
+    head.appendChild(this.sortControl("milestone"));
+    const addMs = el("button", "tlt-btn", t("\uFF0B \u65B0\u5EFA\u91CC\u7A0B\u7891"));
+    addMs.dataset.newms = "1";
+    addMs.onclick = () => {
+      void this.newMilestone();
+    };
+    head.appendChild(addMs);
     p.appendChild(head);
     this.qChip(p);
     const selDesc = this.proj ? this.store.projectDesc(this.proj) : "";
@@ -6801,7 +10462,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       p.appendChild(gh);
       list.forEach((m) => {
         const done = m.tasks.filter((t2) => t2.done).length;
-        const pct = Math.round(done / m.tasks.length * 100);
+        const pct = m.tasks.length ? Math.round(done / m.tasks.length * 100) : 0;
         const card = el("div", "tlt-ms" + (this.expanded.has(m.name) ? " open" : ""));
         card.dataset.ms = m.name;
         card.addEventListener("contextmenu", (ev) => {
@@ -6813,44 +10474,102 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
         dot.addClass("k-ms");
         const nameEl = el("span", "tlt-ms-n", m.name);
         const edit = el("button", "tlt-ms-edit", "\u270E");
-        edit.title = t("\u91CD\u547D\u540D\u91CC\u7A0B\u7891");
+        edit.title = t("\u7F16\u8F91\u91CC\u7A0B\u7891");
         edit.onclick = (ev) => {
           ev.stopPropagation();
           this.promptRenameMilestone(m);
         };
-        h.append(dot, nameEl, el("span", "tlt-ms-p", m.project), edit);
+        const doneNow = isDone(m);
+        const allDone = !doneNow && this.store.milestoneTasksAllDone(m);
+        const toggler = el("button", "tlt-ms-edit tlt-ms-toggle");
+        svgIcon(toggler, doneNow ? "undo" : "check", 12);
+        if (allDone) toggler.addClass("auto");
+        toggler.dataset.msdone = `${m.project}::${m.name}`;
+        toggler.title = doneNow ? t("\u6807\u8BB0\u4E3A\u8FDB\u884C\u4E2D") : t("\u6807\u4E3A\u5DF2\u5B8C\u6210");
+        toggler.onclick = (ev) => {
+          ev.stopPropagation();
+          void (async () => {
+            const openCnt = m.tasks.filter((t2) => !t2.done).length;
+            const ok = await this.store.setMilestoneDone(m.project, m.name, !doneNow);
+            if (!ok) {
+              new Notice(t("\u6CA1\u6539\u6210\u529F\uFF1A\u6CA1\u627E\u5230\u8FD9\u4E2A\u91CC\u7A0B\u7891\u6240\u5728\u7684\u5C0F\u8282"));
+              return;
+            }
+            await this.store.load();
+            await this.render();
+            if (!doneNow && openCnt) {
+              new Notice(t("\u5DF2\u6807\u4E3A\u5B8C\u6210\uFF1A{n}\uFF08\u91CC\u9762\u8FD8\u6709 {m} \u6761\u4EFB\u52A1\u6CA1\u52FE\u5B8C\uFF0C\u53EA\u662F\u63D0\u9192\uFF0C\u4E0D\u6539\u5B83\u4EEC\uFF09", { n: m.name, m: openCnt }), 5e3);
+            } else {
+              new Notice(doneNow ? t("\u5DF2\u9000\u56DE\u8FDB\u884C\u4E2D\uFF1A{n}", { n: m.name }) : t("\u5DF2\u6807\u4E3A\u5B8C\u6210\uFF1A{n}", { n: m.name }), 2500);
+            }
+          })();
+        };
+        h.append(dot, nameEl, el("span", "tlt-ms-p", m.project));
         const bar = el("span", "tlt-pbar small");
         const fill = el("i");
         fill.style.width = pct + "%";
         bar.appendChild(fill);
-        h.append(el("span", "tlt-spacer"), bar, el("span", "tlt-ms-c", `${done}/${m.tasks.length}`));
+        if (allDone) {
+          const nudge = el("span", "tlt-ms-nudge", t("\u53EF\u6807\u5B8C\u6210"));
+          h.appendChild(nudge);
+        }
+        const leftover = m.meta?.done ? m.tasks.filter((t2) => !t2.done).length : 0;
+        if (leftover) {
+          const warn = el("span", "tlt-ms-warnmark", "\u26A0");
+          warn.title = t("\u624B\u52A8\u6807\u7684\u5B8C\u6210\uFF0C\u91CC\u9762\u8FD8\u6709 {n} \u6761\u4EFB\u52A1\u6CA1\u52FE\u5B8C", { n: leftover });
+          h.appendChild(warn);
+        }
+        h.append(el("span", "tlt-spacer"), bar, el("span", "tlt-ms-c", `${done}/${m.tasks.length}`), toggler, edit);
         card.appendChild(h);
         if (this.expanded.has(m.name)) {
           const body = el("div", "tlt-ms-b");
+          if (m.meta?.done && m.tasks.some((t2) => !t2.done)) {
+            body.appendChild(el("div", "tlt-ms-warn", t("\u8FD9\u6761\u662F\u624B\u52A8\u6807\u7684\u5B8C\u6210\uFF0C\u91CC\u9762\u8FD8\u6709 {n} \u6761\u4EFB\u52A1\u6CA1\u52FE\u5B8C", { n: m.tasks.filter((t2) => !t2.done).length })));
+          }
           this.sortTasks(m.tasks).forEach((t2) => body.appendChild(this.taskRow(t2)));
           card.appendChild(body);
         }
         p.appendChild(card);
       });
     };
-    const sortMs = (list) => this.sortItems(
-      list,
-      (m) => this.sortKey() === "name" ? m.name : this.edgeDate(m.tasks, "min"),
-      (m) => m.name
-    );
+    const sortMs = (list) => this.sortBy("milestone", list, (m) => m.name, (m) => {
+      const by = this.sortCfg("milestone").by;
+      if (by === "progress") return this.pctOf(m.tasks);
+      if (by === "created") return this.edgeDate(m.tasks, "created", true);
+      if (by === "due") return this.edgeDate(m.tasks, "due", false);
+      return null;
+    });
     paintGroup(t("\u5F00\u5C55\u4E2D"), sortMs(active));
     paintGroup(t("\u5DF2\u5B8C\u6210"), sortMs(finished));
     return p;
   }
   /* ---------- 右栏：消息 ---------- */
-  rail() {
-    const r = el("aside", "tlt-msgs");
-    if (this.railOff) {
+  /** 消息中心浮层：外壳负责定位与滑入，内容仍是 rail()（样式一点不动） */
+  msgsFloat() {
+    const wrap = el("div", "tlt-msgs-float");
+    const r = this.rail(true);
+    r.removeClass("in-drawer");
+    r.addClass("in-float");
+    wrap.appendChild(r);
+    return wrap;
+  }
+  /** 关掉消息中心浮层（点 ✕ 或点工作台都会走这里） */
+  async closeMsgs() {
+    if (!this.msgsOpen) return;
+    this.msgsOpen = false;
+    await this.render();
+  }
+  rail(inDrawer = false) {
+    const r = el("aside", inDrawer ? "tlt-msgs in-drawer" : "tlt-msgs");
+    if (this.railOff && !inDrawer) {
       r.addClass("off");
-      const reopen = el("button", "tlt-fold-btn", "\u2039");
-      reopen.title = t("\u5C55\u5F00\u6D88\u606F\u680F");
+      const reopen = el("button", "tlt-fold-btn");
+      const phone = this.tier === "phone";
+      svgIcon(reopen, phone ? "menu" : "chev-l");
+      reopen.title = phone ? t("\u6253\u5F00\u6D88\u606F") : t("\u5C55\u5F00\u6D88\u606F\u680F");
       reopen.onclick = () => {
-        void this.setPanels({ railCollapsed: false });
+        if (phone) this.openDrawer("rail");
+        else void this.setPanels({ railCollapsed: false });
       };
       r.appendChild(reopen);
       return r;
@@ -6863,12 +10582,17 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const expand = el("button", "tlt-expand-btn");
     expand.dataset.expand = "1";
     expand.title = t("\u5728\u72EC\u7ACB\u9875\u6253\u5F00\u6D88\u606F\u4E2D\u5FC3");
-    expand.append(el("span", "tlt-expand-i", "\u2922"), el("span", "", t("\u6D88\u606F\u4E2D\u5FC3")));
+    expand.setAttribute("aria-label", t("\u5728\u72EC\u7ACB\u9875\u6253\u5F00\u6D88\u606F\u4E2D\u5FC3"));
+    const exIco = el("span", "tlt-expand-i");
+    svgIcon(exIco, "expand", 12);
+    expand.appendChild(exIco);
     head.appendChild(expand);
-    const fold = el("button", "tlt-fold-btn", "\u203A");
-    fold.title = t("\u6536\u8D77\u6D88\u606F\u680F");
+    const fold = el("button", "tlt-fold-btn");
+    svgIcon(fold, "close");
+    fold.title = t("\u6536\u8D77\u6D88\u606F");
+    fold.dataset.msgsclose = "1";
     fold.onclick = () => {
-      void this.setPanels({ railCollapsed: true });
+      void this.closeMsgs();
     };
     head.appendChild(fold);
     r.appendChild(head);
@@ -6888,7 +10612,11 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       n.appendChild(dot);
       const nh = el("div", "tlt-nh");
       nh.append(el("span", "tlt-nm", m.title));
-      if (m.star) nh.appendChild(el("span", "tlt-sk", "\u2605"));
+      if (m.star) {
+        const sk = el("span", "tlt-sk");
+        svgIcon(sk, "star", 11);
+        nh.appendChild(sk);
+      }
       n.appendChild(nh);
       n.appendChild(el(
         "div",
@@ -6919,6 +10647,11 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
         void (async () => {
           await this.store.addStep(task, v);
           await this.refresh();
+          const again = this.contentEl.querySelector(`[data-stepadd="${task.id}"]`);
+          if (again) {
+            again.focus();
+            again.setSelectionRange(again.value.length, again.value.length);
+          }
         })();
       });
     });
@@ -6974,12 +10707,80 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     }
   }
   /** 空白处点击 → 按坐标算时间 */
+  /** 周视图里点某个高度＝那天几点（15 分钟一档） */
+  timeAtY(clientY) {
+    const inner = this.contentEl.querySelector(".tlt-winner");
+    if (!inner) return void 0;
+    const top = inner.getBoundingClientRect().top;
+    const raw = DAY_FROM + (clientY - top) / HOUR_css() * 60;
+    const mins = Math.max(DAY_FROM, Math.min(DAY_TO - 60, floorToHalfHour(raw)));
+    return minToHHMM(mins);
+  }
+  /** 日历搜索的命中项：按标题匹配"有时间的块"（记录 + 排过期/有时间的任务） */
+  calSearchHits() {
+    const q = this.q.trim();
+    if (!q) return [];
+    const out = [];
+    for (const l of this.store.logs) {
+      if (!l.due || !l.title.includes(q)) continue;
+      out.push({ day: l.due, st: l.st, en: l.en, title: l.title });
+    }
+    for (const t2 of this.store.tasks) {
+      if (t2.kind !== "task" || !t2.title.includes(q)) continue;
+      const day = dayOfBlock(t2);
+      if (!day || !t2.st && !t2.en) continue;
+      out.push({ day, st: t2.st, en: t2.en, title: t2.title });
+    }
+    const today = todayISO();
+    return out.sort((a, b) => Math.abs(Date.parse(a.day) - Date.parse(today)) - Math.abs(Date.parse(b.day) - Date.parse(today)));
+  }
+  /** 跳到某个块：切到那天的日视图、滚到它的时间，并把那个块闪两下 */
+  async gotoCalendarHit(day, title) {
+    const l = this.store.logs.find((x) => x.due === day && x.title === title);
+    const t2 = this.store.tasks.find((x) => x.kind === "task" && x.title === title && dayOfBlock(x) === day);
+    const st = l?.st || t2?.st || "";
+    this.viewDate = day;
+    this.calView = "d";
+    this.scrollToMin = st ? hhmmToMin(st) : null;
+    this.flashTitle = title;
+    await this.render();
+    window.setTimeout(() => {
+      const blk = Array.from(this.contentEl.querySelectorAll(".tlt-blk")).find((b) => (b.querySelector(".tlt-blk-t")?.textContent ?? "").trim() === title);
+      if (!blk) return;
+      blk.classList.add("tlt-flash");
+      window.setTimeout(() => blk.classList.remove("tlt-flash"), 1900);
+    }, 60);
+  }
   async onClick(ev) {
     const t2 = ev.target;
     const pick = (sel) => {
       const hit = t2.closest(sel);
       return hit && this.contentEl.contains(hit) ? hit : null;
     };
+    if (pick("[data-msgs]")) {
+      this.msgsOpen = !this.msgsOpen;
+      await this.render();
+      return;
+    }
+    if (pick("[data-msgsclose]")) {
+      await this.closeMsgs();
+      return;
+    }
+    if (pick("[data-star]")) {
+      this.openSheet(t("\u661F\u56FE"), () => this.starMap());
+      return;
+    }
+    const dr = pick("[data-drawer]");
+    if (dr) {
+      this.openDrawer(dr.dataset.drawer === "rail" ? "rail" : "side");
+      return;
+    }
+    const calgoto = pick("[data-calgoto]");
+    if (calgoto) {
+      const [day2, title] = (calgoto.dataset.calgoto || "").split("|");
+      await this.gotoCalendarHit(day2, title);
+      return;
+    }
     const tab = pick("[data-tab]");
     if (tab) {
       this.tab = tab.dataset.tab;
@@ -6988,13 +10789,68 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     }
     const day = pick("[data-day]");
     if (day && !pick("[data-slotgrid]")) {
-      this.viewDate = day.dataset.day;
+      const k = day.dataset.day ?? "";
+      const wkCol = pick(".tlt-wcol[data-day]");
+      const mCell = pick(".tlt-mcell[data-day]");
+      if (!pick("[data-goday]") && (wkCol || mCell)) {
+        const startAt = wkCol ? this.timeAtY(ev.clientY) : k === todayISO() ? minToHHMM(nowHalfHour()) : void 0;
+        new QuickLogModal(this.app, this.store, k, () => {
+          void this.refresh();
+        }, startAt).open();
+        return;
+      }
+      if (this.calView !== "d") this.calView = "d";
+      this.viewDate = k;
+      await this.render();
+      return;
+    }
+    const more = pick("[data-unsmore]");
+    if (more) {
+      this.unsMoreFor = this.unsMoreFor === this.viewDate ? "" : this.viewDate;
+      await this.render();
+      return;
+    }
+    const daywho = pick("[data-daywho]");
+    if (daywho) {
+      this.store.settings.dayWho = daywho.dataset.daywho === "all" ? "all" : "me";
+      const p = this.plugin;
+      try {
+        await p.saveUiState?.();
+      } catch {
+      }
+      await this.render();
+      return;
+    }
+    const dayscope = pick("[data-dayscope]");
+    if (dayscope) {
+      const v = dayscope.dataset.dayscope;
+      this.store.settings.dayScope = v === "work" || v === "personal" ? v : "all";
+      const p2 = this.plugin;
+      try {
+        await p2.saveUiState?.();
+      } catch {
+      }
+      await this.render();
+      return;
+    }
+    const calview = pick("[data-calview]");
+    if (calview) {
+      this.calView = calview.dataset.calview || "d";
       await this.render();
       return;
     }
     const dnav = pick("[data-dnav]");
     if (dnav) {
-      this.viewDate = addDays(this.viewDate, Number(dnav.dataset.dnav));
+      const step = Number(dnav.dataset.dnav);
+      if (this.calView === "w") this.viewDate = addDays(this.viewDate, 7 * step);
+      else if (this.calView === "m") {
+        const d = D(this.viewDate);
+        const m = new Date(d.getFullYear(), d.getMonth() + step, 1);
+        this.viewDate = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, "0")}-01`;
+      } else if (this.calView === "y") {
+        const d = D(this.viewDate);
+        this.viewDate = `${d.getFullYear() + step}-01-01`;
+      } else this.viewDate = addDays(this.viewDate, step);
       await this.render();
       return;
     }
@@ -7028,6 +10884,12 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       await this.render();
       return;
     }
+    const staffDim = pick("[data-staffdim]");
+    if (staffDim) {
+      this.staffDim = staffDim.dataset.staffdim || "m";
+      await this.render();
+      return;
+    }
     const dim = pick("[data-dim]");
     if (dim) {
       this.taskDim = dim.dataset.dim;
@@ -7050,11 +10912,14 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     if (pedit) {
       const name = pedit.dataset.projedit ?? "";
       new ProjectInfoModal(this.app, this.store, name, (info) => {
-        if (info?.renamed && this.proj === info.from) {
-          this.proj = info.to;
-          this.plugin.setActiveProject(this.proj);
-        }
-        void this.render();
+        void (async () => {
+          if (info?.renamed) await this.store.load();
+          if (info?.renamed && this.proj === info.from) {
+            this.proj = info.to;
+            this.plugin.setActiveProject(this.proj);
+          }
+          await this.render();
+        })();
       }).open();
       return;
     }
@@ -7074,6 +10939,16 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     }
     if (pick("[data-qclear]")) {
       this.q = "";
+      await this.render();
+      return;
+    }
+    if (pick("[data-qclear2]")) {
+      this.quick = null;
+      await this.render();
+      return;
+    }
+    if (pick("[data-qclear3]")) {
+      this.staffOnly = null;
       await this.render();
       return;
     }
@@ -7206,7 +11081,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     if (grid && !pick(".tlt-blk")) {
       const rect = grid.getBoundingClientRect();
       const y = ev.clientY - rect.top + grid.scrollTop;
-      const mins = Math.max(DAY_FROM, Math.min(DAY_TO - 30, Math.round((DAY_FROM + y / HOUR_PX * 60) / 15) * 15));
+      const mins = Math.max(DAY_FROM, Math.min(DAY_TO - 60, floorToHalfHour(DAY_FROM + y / HOUR_PX * 60)));
       new QuickLogModal(this.app, this.store, this.viewDate, () => this.refresh(), minToHHMM(mins)).open();
     }
   }
@@ -7223,7 +11098,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const snap = (m) => Math.round(m / 5) * 5;
     const clamp = (a, b) => {
       const A = Math.max(DAY_FROM, Math.min(DAY_TO - 15, a));
-      const B = Math.max(A + 15, Math.min(DAY_TO, b));
+      const B = Math.max(A + 15, Math.min(DAY_END_WRITE, b));
       return { A, B };
     };
     const paint = (A, B) => {
@@ -7237,9 +11112,11 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       ev.stopPropagation();
       opts.onMenu({ x: ev.clientX, y: ev.clientY });
     });
-    blk.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      mode = ev.target.classList.contains("tlt-blk-grip") ? "resize" : "move";
+    let pressTimer = null;
+    let pressAt = { x: 0, y: 0 };
+    let touchPress = false;
+    const beginDrag = (ev, m) => {
+      mode = m;
       y0 = ev.clientY;
       a0 = curA;
       b0 = curB;
@@ -7248,10 +11125,37 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
         blk.setPointerCapture(ev.pointerId);
       } catch {
       }
+    };
+    blk.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const m = ev.target.classList.contains("tlt-blk-grip") ? "resize" : "move";
+      if (ev.pointerType === "touch" && m === "move") {
+        touchPress = true;
+        pressAt = { x: ev.clientX, y: ev.clientY };
+        pressTimer = window.setTimeout(() => {
+          if (!touchPress) return;
+          touchPress = false;
+          beginDrag(ev, "move");
+        }, 200);
+        ev.stopPropagation();
+        return;
+      }
+      beginDrag(ev, m);
       ev.stopPropagation();
       ev.preventDefault();
     });
+    const cancelPress = () => {
+      if (pressTimer !== null) {
+        window.clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+      touchPress = false;
+    };
     blk.addEventListener("pointermove", (ev) => {
+      if (touchPress) {
+        if (Math.abs(ev.clientX - pressAt.x) > 8 || Math.abs(ev.clientY - pressAt.y) > 8) cancelPress();
+        return;
+      }
       if (!mode) return;
       const d = snap((ev.clientY - y0) / HOUR_PX * 60);
       const r = mode === "move" ? clamp(a0 + d, a0 + d + (b0 - a0)) : clamp(a0, b0 + d);
@@ -7267,6 +11171,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       ev.preventDefault();
     }, true);
     const finish = () => {
+      cancelPress();
       if (!mode) return;
       const moved = curA !== opts.a || curB !== opts.b;
       mode = null;
@@ -7287,54 +11192,108 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       if (!t2) return;
       await this.store.setField(t2, "st", st);
       await this.store.setField(t2, "en", en);
+      t2.st = st;
+      t2.en = en;
       new Notice(t("\u5DF2\u6539\u5230 {a}\u2013{b}", { a: st, b: en }), 2500);
     } else {
       const l = this.store.logs.find((x) => x.id === id);
       if (!l) return;
       await this.store.setLogTime(l, st, en);
+      l.st = st;
+      l.en = en;
       new Notice(t("\u5DF2\u6539\u5230 {a}\u2013{b}", { a: st, b: en }), 2500);
     }
-    await this.refresh();
   }
   /** 日程块右键菜单：编辑 / 删除（计划块是"取消排期"） */
+  /**
+   * 「改日期 / 时间…」：手动把一条日程挪到别的日子/时间段，不用先删再建。
+   * 计划块：日期写 [plan::]（排期日），时间写 [st::]/[en::]——和拖动落盘同一套口径。
+   * 记录块：日期=它记在哪一天，时间=行首那一段。
+   */
+  openBlockWhen(kind, item) {
+    const day = kind === "plan" ? item.plan || todayISO() : item.due || todayISO();
+    new BlockWhenModal(
+      this.app,
+      t("\u6539\u65E5\u7A0B"),
+      { day, st: item.st || "09:00", en: item.en || "10:00" },
+      async (d, st, en) => {
+        if (kind === "plan") {
+          await this.store.setField(item, "plan", d);
+          await this.store.setField(item, "st", st);
+          await this.store.setField(item, "en", en);
+        } else {
+          if (d !== item.due) await this.store.moveLogToDate(item, d);
+          await this.store.setLogTime(item, st, en);
+        }
+        new Notice(t("\u5DF2\u6539\u5230 {d} {a}\u2013{b}", { d, a: st, b: en }), 2500);
+        await this.refresh();
+      }
+    ).open();
+  }
+  /**
+   * 恢复型定位：把"用户上次滚到的位置"补齐。
+   * 挂载时的恢复写在 fitCalendarHeight 之前，而 fit 会改内容高度，可能把 scrollTop 清成 0；
+   * 表现就是"拖动一个块，周视图就跳回 0 点"。这里在 fit 之后再压一次。
+   */
+  reapplyStoredScroll() {
+    if (this.focusPending !== null) return;
+    if (this.tab !== "today") return;
+    if (this.calView === "d" && this.dayScroll && this.dayScroll.day === this.viewDate && this.dayScroll.top > 4) {
+      const g = this.contentEl.querySelector(".tlt-daygrid");
+      if (g && g.clientHeight > 80 && Math.abs(g.scrollTop - this.dayScroll.top) > 2) g.scrollTop = this.dayScroll.top;
+    } else if (this.calView === "w" && this.weekScroll && this.weekScroll.day === this.viewDate && this.weekScroll.top > 4) {
+      const w = this.contentEl.querySelector(".tlt-wscroll");
+      if (w && w.clientHeight > 80 && Math.abs(w.scrollTop - this.weekScroll.top) > 2) w.scrollTop = this.weekScroll.top;
+    }
+  }
   blockMenu(kind, item, at) {
     const items = [];
     if (kind === "plan") {
       items.push({ label: t("\u6253\u5F00\u4EFB\u52A1"), onClick: () => new TaskModal(this.app, this.store, item, () => this.refresh()).open() });
-      items.push({
-        label: t("\u8C03\u6574\u65F6\u95F4\u2026"),
-        onClick: () => {
-          new PromptModal(this.app, t("\u8C03\u6574\u65F6\u95F4\u6BB5"), t("09:30\u201311:00"), async (v) => {
-            const m = /^(\d{1,2}):(\d{2})\s*(?:–|-|~)\s*(\d{1,2}):(\d{2})$/.exec(v.trim());
-            if (!m) {
-              new Notice(t("\u683C\u5F0F\u50CF 09:30\u201311:00"));
-              return;
-            }
-            await this.saveBlockTime("plan", item.id, Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4]));
-          }, `${item.st || "09:00"}\u2013${item.en || "10:00"}`).open();
-        }
-      });
-      items.push({ label: t("\u53D6\u6D88\u6392\u671F"), danger: true, onClick: async () => {
-        await this.store.setField(item, "st", null);
-        await this.store.setField(item, "en", null);
-        new Notice(t("\u5DF2\u53D6\u6D88\u6392\u671F"), 2500);
-        await this.refresh();
+      items.push({ label: t("\u6539\u65E5\u671F / \u65F6\u95F4\u2026"), onClick: () => this.openBlockWhen("plan", item) });
+      items.push({ label: t("\u5199\u5907\u6CE8\u2026"), onClick: () => {
+        const day = item.plan || todayISO();
+        new NoteEntryModal(this.app, this.store, item, day, () => this.refresh()).open();
+      } });
+      items.push({ label: t("\u53D6\u6D88\u6392\u671F"), danger: true, onClick: () => {
+        const day = item.plan || dayOfBlock(item);
+        const hasNote = !!day && !!noteEntryText(item.note || "", day).trim();
+        new ConfirmModal(this.app, {
+          title: t("\u53D6\u6D88\u6392\u671F"),
+          body: hasNote ? t("\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF1B**\u8FD9\u4E00\u5929\u7684\u5907\u6CE8**\uFF08{d}\uFF09\u4E5F\u4F1A\u4E00\u8D77\u5220\u6389\u3002", { d: day }) : t("\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF0C\u53EA\u6E05\u6389\u6392\u671F\u65E5\u4E0E\u65F6\u95F4\u6BB5\u3002"),
+          ok: t("\u53D6\u6D88\u6392\u671F")
+        }, async (ok) => {
+          if (!ok) return;
+          await this.store.setField(item, "plan", null);
+          await this.store.setField(item, "st", null);
+          await this.store.setField(item, "en", null);
+          if (day && hasNote) await this.store.setTaskNoteEntry(item, day, "");
+          new Notice(t("\u5DF2\u53D6\u6D88\u6392\u671F"), 2500);
+          await this.refresh();
+        }).open();
+      } });
+    } else if (kind === "tevent") {
+      const task = this.store.tasks.find((x) => x.file === item.taskFile && x.title === item.title) ?? this.store.tasks.find((x) => x.file === item.taskFile);
+      if (task) items.push({ label: t("\u6253\u5F00\u4EFB\u52A1"), onClick: () => new TaskModal(this.app, this.store, task, () => this.refresh()).open() });
+      items.push({ label: t("\u6539\u65E5\u671F / \u65F6\u95F4\u2026"), onClick: () => this.openBlockWhen("tevent", item) });
+      items.push({ label: t("\u5220\u9664\u8FD9\u4E2A\u65E5\u7A0B\u5757"), danger: true, onClick: () => {
+        const day = item.due || this.viewDate;
+        const hasNote = !!task && !!noteEntryText(task.note || "", day).trim();
+        new ConfirmModal(this.app, {
+          title: t("\u5220\u6389\u8FD9\u4E2A\u65E5\u7A0B\u5757"),
+          body: hasNote ? t("\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF1B**\u8FD9\u4E00\u5929\u7684\u5907\u6CE8**\uFF08{d}\uFF09\u4E5F\u4F1A\u4E00\u8D77\u5220\u6389\u3002", { d: day }) : t("\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF0C\u53EA\u5220\u6389\u8FD9\u4E00\u5929\u6392\u7684\u5757\u3002"),
+          ok: t("\u5220\u9664")
+        }, async (ok) => {
+          if (!ok) return;
+          await this.store.deleteLog(item);
+          if (task && hasNote) await this.store.setTaskNoteEntry(task, day, "");
+          new Notice(t("\u5DF2\u5220\u6389\u8FD9\u4E2A\u65E5\u7A0B\u5757\uFF08\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF09"), 2500);
+          await this.refresh();
+        }).open();
       } });
     } else {
       items.push({ label: t("\u7F16\u8F91\u8BB0\u5F55"), onClick: () => new LogModal(this.app, this.store, item, () => this.refresh()).open() });
-      items.push({
-        label: t("\u8C03\u6574\u65F6\u95F4\u2026"),
-        onClick: () => {
-          new PromptModal(this.app, t("\u8C03\u6574\u65F6\u95F4\u6BB5"), t("09:30\u201311:00"), async (v) => {
-            const m = /^(\d{1,2}):(\d{2})\s*(?:–|-|~)\s*(\d{1,2}):(\d{2})$/.exec(v.trim());
-            if (!m) {
-              new Notice(t("\u683C\u5F0F\u50CF 09:30\u201311:00"));
-              return;
-            }
-            await this.saveBlockTime("log", item.id, Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4]));
-          }, `${item.st || "09:00"}\u2013${item.en || "10:00"}`).open();
-        }
-      });
+      items.push({ label: t("\u6539\u65E5\u671F / \u65F6\u95F4\u2026"), onClick: () => this.openBlockWhen("log", item) });
       items.push({ label: t("\u5220\u9664\u8FD9\u6761\u8BB0\u5F55"), danger: true, onClick: async () => {
         await this.store.deleteLog(item);
         new Notice(t("\u5DF2\u5220\u9664\u8BB0\u5F55"), 2500);
@@ -7349,26 +11308,27 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const day = this.viewDate;
     const spans = [
       ...this.store.logs.filter((l) => l.due === day),
-      ...this.store.tasks.filter((x) => x.due === day && x.st && !x.done && x.id !== t2.id)
+      ...this.store.tasks.filter((x) => x.st && !x.done && x.id !== t2.id && dayOfBlock(x) === day)
     ].map((b) => ({ a: hhmmToMin(b.st) || DAY_FROM, b: hhmmToMin(b.en) || (hhmmToMin(b.st) || DAY_FROM) + 30 })).filter((r) => r.b > r.a).sort((x, y) => x.a - y.a);
     let start = 9 * 60;
-    if (day === todayISO()) {
-      const now = /* @__PURE__ */ new Date();
-      start = Math.max(start, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15) * 15);
-    }
+    if (day === todayISO()) start = Math.max(start, nowHalfHour());
     for (const r of spans) {
-      if (start + 30 <= r.a) break;
+      if (start + 60 <= r.a) break;
       if (start < r.b) start = r.b;
     }
-    start = Math.round(start / 5) * 5;
-    if (start >= 22 * 60) {
+    start = floorToHalfHour(start);
+    if (start + 60 > DAY_TO) {
       new Notice(t("\u8FD9\u5929\u6392\u6EE1\u4E86\uFF0C\u6362\u4E00\u5929\u8BD5\u8BD5"));
       return;
     }
-    const end = Math.min(23 * 60, start + 60);
-    if (t2.due !== day) await this.store.setDue(t2, day);
-    await this.store.setField(t2, "st", minToHHMM(start));
-    await this.store.setField(t2, "en", minToHHMM(end));
+    const end = Math.min(DAY_END_WRITE, start + 60);
+    await this.store.addLog(day, {
+      st: minToHHMM(start),
+      en: minToHHMM(end),
+      title: t2.title,
+      project: t2.project,
+      todo: t2.file
+    });
     this.scrollToMin = start;
     await this.refresh();
     new Notice(t("\u5DF2\u6392\u5165 {a}\u2013{b}", { a: minToHHMM(start), b: minToHHMM(end) }));
@@ -7395,7 +11355,8 @@ ${t("\u53EA\u5220\u5B50\u9879\uFF0C\u4EFB\u52A1\u672C\u8EAB\u4E0D\u52A8\u3002")}
     if (!task) return;
     const idx = Number(idxRaw);
     const input = el("input", "tlt-step-edit");
-    input.value = span.textContent ?? "";
+    const original = span.textContent ?? "";
+    input.value = original;
     span.replaceWith(input);
     input.focus();
     input.select();
@@ -7404,11 +11365,12 @@ ${t("\u53EA\u5220\u5B50\u9879\uFF0C\u4EFB\u52A1\u672C\u8EAB\u4E0D\u52A8\u3002")}
       void (async () => {
         if (done) return;
         done = true;
-        if (save) await this.store.setStepText(task, idx, input.value);
+        if (save && input.value !== original) await this.store.setStepText(task, idx, input.value);
         await this.refresh();
       })();
     };
     input.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
       if (e.key === "Enter") {
         e.preventDefault();
         commit(true);

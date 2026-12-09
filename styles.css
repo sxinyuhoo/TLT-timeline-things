@@ -237,6 +237,15 @@ body.tlt-light {
   padding: 9px 10px 8px; cursor: pointer; position: relative; font-family: inherit;
 }
 .tlt-tab:hover { color: var(--tlt-ink2); }
+/* 「任务」页签上的数量角标（今天到期 + 逾期）。像消息提醒那样浮在右上角，不占位。
+   注意别叫 .tlt-badge——那个名字是消息中心标题栏在用（蓝底计数） */
+.tlt-tabnum {
+  position: absolute; top: -3px; right: -5px;
+  min-width: 13px; height: 13px; padding: 0 4px; border-radius: 999px;
+  background: #E5534B; color: #fff; font-size: 9px; font-weight: 600; font-style: normal;
+  line-height: 13px; text-align: center; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .tlt-tab.on { color: var(--tlt-ink); }
 .tlt-tab.on::after {
   content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px;
@@ -826,11 +835,6 @@ body.tlt-light .tlt-root .tlt-icard .tlt-chip-s {
 }
 .tlt-tagchip i { font-style: normal; cursor: pointer; color: var(--tlt-ink3); font-size: 12px; }
 .tlt-tagchip i:hover { color: var(--tlt-hot); }
-.tlt-tagin {
-  border: 1px dashed var(--tlt-line2); background: transparent; border-radius: 8px;
-  padding: 3px 8px; font-size: 10px; color: var(--tlt-ink2); font-family: inherit; min-width: 96px;
-}
-.tlt-tagin:focus { outline: none; border-color: var(--tlt-acc); }
 body.theme-light .tlt-root .tlt-tagchip,
 body.tlt-light .tlt-root .tlt-tagchip { color: #3440B8; background: rgba(75, 90, 224, .1); }
 
@@ -2374,6 +2378,7 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
 .tlt-sbar.todo { background: transparent; border-left: 2px dashed var(--tlt-ink4); }
 .tlt-sbar.unscheduled { background: transparent; border-left: 2px dotted #8B7CF6; }
 .tlt-chipq > .tlt-sbar { height: 12px; margin-right: 5px; }
+.tlt-chip-late { color: var(--tlt-hot); }        /* 候选里逾期的那截字：和任务视图同一个红 */
 .tlt-daily-row > .tlt-sbar { align-self: flex-start; margin: 3px 2px 0 0; height: 14px; }   /* 与日记块的勾选框同一条水平线 */
 
 /* 任务页分组：可折叠（默认折叠；展开状态按组名共享，随库记住） */

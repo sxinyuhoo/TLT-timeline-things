@@ -51,6 +51,8 @@ export interface TLTSettings {
    * 所以在"本月"里展开了「进行中」，切到"本周"、某个项目下也还是展开的。空/缺省＝全部折叠。
    */
   taskGroupsOpen?: string[];
+  /** 「任务」页签右上角的数量角标（"今天到期 + 逾期"的未完成条数）。默认开。 */
+  taskBadge?: boolean;
   railCollapsed?: boolean;
   /** 排序口径（老版本共用一份，现在只用于迁移） */
   sortBy?: "name" | "created" | "due";
@@ -98,6 +100,7 @@ export const DEFAULT_SETTINGS: TLTSettings = {
   sideCollapsed: false,
   railCollapsed: false,
   taskGroupsOpen: [],
+  taskBadge: true,
   sortBy: "name",
   sortDir: 1,
   weekStart: 1,
@@ -1663,16 +1666,17 @@ export class Store {
         while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
         lines.splice(start, end - start);
         const h = lines.findIndex((l) => new RegExp(`^##\\s+${dateISO}\\s*$`).test(l));
-        const body = log.note ? [`  > ${log.note.replace(/\n/g, "\n  > ")}`] : [];
+        // 注意：正文已经写在 line 里了（newLogLine 会带 `  > …`），别再拼一遍——
+        // 以前这里又拼了一份，移动日程后正文会重复（用户 2026-11-30 报的）
         if (h >= 0) {
           let last = h + 1;
           for (let i = h + 1; i < lines.length; i++) {
             if (/^##\s/.test(lines[i])) break;
             if (/^\s*[-*+]\s+/.test(lines[i])) last = i + 1;
           }
-          lines.splice(last, 0, line, ...body);
+          lines.splice(last, 0, line);
         } else {
-          lines.push("", `## ${dateISO}`, "", line, ...body);
+          lines.push("", `## ${dateISO}`, "", line);
         }
         ok = true;
         return lines.join("\n");
@@ -1691,16 +1695,15 @@ export class Store {
     await this.app.vault.process(target, (data) => {
       const lines = data.split(/\r?\n/);
       const h = lines.findIndex((l) => new RegExp(`^##\\s+${dateISO}\\s*$`).test(l));
-      const body = log.note ? [`  > ${log.note.replace(/\n/g, "\n  > ")}`] : [];
       if (h >= 0) {
         let last = h + 1;
         for (let i = h + 1; i < lines.length; i++) {
           if (/^##\s/.test(lines[i])) break;
           if (/^\s*[-*+]\s+/.test(lines[i])) last = i + 1;
         }
-        lines.splice(last, 0, line, ...body);
+        lines.splice(last, 0, line);
       } else {
-        lines.push("", `## ${dateISO}`, "", line, ...body);
+        lines.push("", `## ${dateISO}`, "", line);
       }
       return lines.join("\n");
     });

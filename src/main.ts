@@ -309,7 +309,10 @@ export class TLTPlugin extends Plugin {
     this.store.onSettingsChange = () => this.saveSettings();
     // 工作台/命令里改完任务会重读数据：这时把日记块也重画一遍，
     // 否则日记里那块还停在旧状态（用户报过：工作台勾完了，日记里还是未完成）。
-    this.store.onDataChange = () => { void this.refreshDailyBlocks(); };
+    this.store.onDataChange = () => {
+      void this.refreshDailyBlocks();
+      this.refreshSettingOptions();     // crew 变了 / 首次 load 恰好没读到人 → 设置页的候选要跟着重算
+    };
 
     registerTltIcons();
 
@@ -352,6 +355,8 @@ export class TLTPlugin extends Plugin {
     // 早注册的话用户一旦在数据就绪前打开设置，那份下拉就是空的——而且不会再自动重来。
     this.settingTab = new TLTSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
+    this.refreshSettingOptions();
+    window.setTimeout(() => this.refreshSettingOptions(), 1500);
 
     let timer: number | null = null;
     const reload = () => {
@@ -439,6 +444,25 @@ export class TLTPlugin extends Plugin {
   async saveUiState() {
     await this.saveData(this.settings);
     this.store.settings = this.settings;
+  }
+
+  /**
+   * 让设置页重新取一次「控件定义」。
+   *
+   * 为什么需要：1.13+ 的声明式设置页是**渲染时快照**——它只在 update() 时才调
+   * getSettingDefinitions()，之后 renderTab() 一直用缓存那份。于是：
+   *   · 「我是谁」的候选（读 crew）会停在上一次快照那一刻的名单上；
+   *   · 如果注册时那次 load 恰好没读到 crew（iCloud 文件还没拉下来），下拉就会**一直是空的**，
+   *     显示成默认的「不设置」，点开也没人可选——用户 2026-12-08 报的"我是谁打不开"就是这个。
+   * 所以：每次数据 load 完、以及注册后各刷一次。
+   */
+  refreshSettingOptions() {
+    const tab = this.settingTab as unknown as { update?: () => void } | null;
+    try {
+      if (tab && typeof tab.update === "function") tab.update();
+    } catch (e) {
+      console.warn("TLT: 刷新设置页候选失败", e);
+    }
   }
 
   /** 库名：发布者名的默认值（拿不到就退回插件名） */
@@ -880,9 +904,11 @@ export default TLTPlugin;
  */
 function whoOptions(plugin: TLTPlugin): Record<string, string> {
   const out: Record<string, string> = { "": t("不设置") };
-  (plugin.store?.staff ?? []).map((x) => x.name).filter(Boolean)
-    .sort((a, b) => a.localeCompare(b))
-    .forEach((n) => { out[n] = n; });
+  const names = (plugin.store?.staff ?? []).map((x) => x.name).filter(Boolean);
+  // 当前设的那个人永远留在候选里：crew 里万一改了名/删了人，下拉也不该退回"不设置"
+  const cur = (plugin.settings?.whoAmI ?? "").trim();
+  if (cur && !names.includes(cur)) names.push(cur);
+  names.sort((a, b) => a.localeCompare(b)).forEach((n) => { out[n] = n; });
   return out;
 }
 
@@ -942,6 +968,9 @@ export class TLTSettingTab extends PluginSettingTab {
           pick("dayTaskScope", T("「点一下排进时间表」列哪些任务"),
             T("日历日视图右侧那个清单（标题「这天要做的」）的口径。只影响日历日程怎么显示，和下面的统计口径（占比周期、饱和度）不是一回事。"),
             { due: t("今天截止的（默认）"), span: t("开展中的（跨天任务每天都算）") }),
+          { name: t("任务页签上显示数量"),
+            desc: t("像消息提醒一样，在「任务」页签右上角标出「今天到期 + 逾期」的未完成条数。不想看就关掉（默认开）。"),
+            control: { type: "toggle", key: "taskBadge", defaultValue: true } },
         ],
       },
       {
@@ -1016,13 +1045,17 @@ export class TLTSettingTab extends PluginSettingTab {
       const n = bag.recentDays;
       return typeof n === "number" ? String(n) : "7";
     }
+    if (key === "taskBadge") return bag.taskBadge !== false;      // 没写过的老库也算"开着"
     return bag[key];
   }
 
   async setControlValue(key: string, value: unknown): Promise<void> {
     const bag = this.plugin.settings as unknown as Record<string, unknown>;
-    bag[key] = key === "recentDays" ? Number(value) || 0 : value;      // 下拉给的是字符串，这里收成数字
+    bag[key] = key === "recentDays" ? Number(value) || 0
+      : key === "taskBadge" ? value !== false
+      : value;                                                          // 下拉给的是字符串，这里收成数字/布尔
     await this.plugin.saveSettings();
+    if (key === "taskBadge") { void this.plugin.refreshAll(); }         // 角标立刻跟着开关走
     if (key === "theme") this.plugin.applyTheme();
     if (key === "language") { setLanguage(asText(value)); this.plugin.relabel(); }
     if (key === "autoSyncMin" || key === "autoPushMin") this.plugin.setupTimers();
@@ -1174,6 +1207,16 @@ export class TLTSettingTab extends PluginSettingTab {
             void p.saveSettings();
           });
       });
+    new Setting(containerEl)
+      .setName(t("任务页签上显示数量"))
+      .setDesc(t("像消息提醒一样，在「任务」页签右上角标出「今天到期 + 逾期」的未完成条数。不想看就关掉（默认开）。"))
+      .addToggle((tg) => tg
+        .setValue(p.settings.taskBadge !== false)
+        .onChange((v) => {
+          p.settings.taskBadge = v;
+          void p.saveSettings();
+          void p.refreshAll();
+        }));
 
     new Setting(containerEl).setName(t("口径")).setHeading();
     new Setting(containerEl)

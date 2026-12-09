@@ -126,6 +126,11 @@ interface CalBlock {
   en?: string;
   done: boolean;
 }
+/** 两个 ISO 日期相差几天（b - a）。候选 chip 里算"逾期 N 天"用（timeRail 里有自己那份局部实现，不动它） */
+function dayDiff(a: string, b: string): number {
+  return Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+}
+
 /**
  * 任务的状态竖条（2px，贴行最左缘）。只用"线"不用点（圆点已被子项/优先级/分组头占用）：
  *   逾期＝红实线 · 进行中＝蓝实线 · 未开始＝灰虚线 · 待排期＝紫点线（和组头同色） · 已完成不画
@@ -173,6 +178,30 @@ export class WorkbenchView extends ItemView {
    * 所以设置统一走这里：拿不到就用默认值，渲染绝不因此抛错。
    */
   private get cfg() { return (this.plugin as { store?: Store } | undefined)?.store?.settings ?? DEFAULT_SETTINGS; }
+  /**
+   * 「任务」页签角标的数量：**今天到期 + 逾期**（未完成、📅 ≤ 今天）。
+   * 全局统计，不看任务页当前的筛选（角标是提醒，不是视图的一部分）。
+   */
+  private dueBadgeCount(): number {
+    const today = todayISO();
+    return this.store.tasks.filter((t) => t.kind === "task" && !t.done && !!t.due && t.due <= today).length;
+  }
+
+  /** 就地改「任务」页签上的角标（跨天时用：不整页重画，免得打断用户手上正在做的事） */
+  private refreshTabBadge() {
+    const tbtn = this.contentEl.querySelector<HTMLElement>('.tlt-tab[data-tab="month"]');
+    if (!tbtn) return;
+    const n = this.store.settings.taskBadge === false ? 0 : this.dueBadgeCount();
+    const old = tbtn.querySelector<HTMLElement>(".tlt-tabnum");
+    if (n <= 0) { old?.remove(); return; }
+    const text = n > 99 ? "99+" : String(n);
+    const tip = T("今天到期 + 逾期：{n} 条", { n });
+    if (old) { old.textContent = text; old.title = tip; return; }
+    const n2 = el("i", "tlt-tabnum", text);
+    n2.title = tip;
+    tbtn.appendChild(n2);
+  }
+
   private tab = "today";
   private viewDate = todayISO();
   /** 日历的档位：日 / 周 / 月 / 年 */
@@ -252,6 +281,20 @@ export class WorkbenchView extends ItemView {
   }
 
   /**
+   * 跨天跟进：日历停在过去（尤其"旧的今天"）就滚到新的一天。
+   *
+   * 为什么单独抽出来：心跳可能根本没机会跑（电脑睡了一夜、或者当时不在日历页签上），
+   * 那一次"跨天"就被吃掉了——表现就是用户报的"第二天打开 Obsidian，日历还停在昨天"。
+   * 所以每次重画也查一次。
+   */
+  private followToday(day = todayISO()): boolean {
+    const crossed = this.nowDay !== "" && day !== this.nowDay;
+    this.nowDay = day;
+    if (crossed && this.viewDate < day) { this.viewDate = day; return true; }
+    return crossed;
+  }
+
+  /**
    * 心跳一次。`at` 只给测试用；正常走系统时间。
    * 只动"现在"那条线：不重画整个日历，也不会把用户正在看的滚动位置拽走。
    */
@@ -259,12 +302,13 @@ export class WorkbenchView extends ItemView {
     const now = at ?? new Date();
     const nm = now.getHours() * 60 + now.getMinutes();
     const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const crossed = this.nowDay !== "" && day !== this.nowDay;   // 第一次跑不算跨天
-    this.nowDay = day;
-    if (this.tab !== "today") return;
+    const crossed = this.followToday(day);      // 跨天了就把日历跟到今天（停在未来的不动）
+    if (this.tab !== "today") {
+      if (crossed) this.refreshTabBadge();      // 页签上的数量角标也归"今天"，就地更新（不整页重画）
+      return;
+    }
     if (crossed) {
-      // 跨天了：日期条、"今天"高亮、"现在"线全都要重算。原来停在昨天的话，跟着滚到今天
-      if (this.calView === "d" && this.viewDate !== day) this.viewDate = day;
+      // 跨天了：日期条、"今天"高亮、"现在"线全都要重算
       void this.render();
       return;
     }
@@ -341,6 +385,9 @@ export class WorkbenchView extends ItemView {
   async onOpen() {
     // 本视图里按 Esc：先收掉自己的浮层，然后吃掉这个键——别让 Obsidian 把活动标签页切走
     this.registerDomEvent(window, "keydown", (ev) => this.guardEscape(ev), true);
+    // 回到窗口（睡了一夜/切走又切回来）时立刻对一次表：跨天就马上跟到今天，不等下一次心跳
+    this.registerDomEvent(window, "focus", () => { this.tickNow(); });
+    this.registerDomEvent(document, "visibilitychange", () => { if (!document.hidden) this.tickNow(); });
     this.contentEl.addEventListener("click", (ev) => { void this.onClick(ev); });
     // 浮层开着时：点工作台任意处＝收起（捕获阶段吃掉这一下，别让它顺手又触发一次操作）
     this.contentEl.addEventListener("pointerdown", (ev) => {
@@ -392,6 +439,7 @@ export class WorkbenchView extends ItemView {
   /* ================= 渲染 ================= */
 
   async render() {
+    this.followToday();     // 心跳错过（睡了一夜/不在日历页签）时，重画也要把日历跟到新的一天
     // 读盘还没完成就别重画：此刻 store 里的数组是清空状态，画出来就是"还没有项目 / 随手记 0"
     const st0 = (this.plugin as { store?: { loading?: boolean; tasks?: unknown[] } } | undefined)?.store;
     if (st0?.loading && !(st0.tasks || []).length) return;
@@ -826,9 +874,16 @@ export class WorkbenchView extends ItemView {
     m.appendChild(top);
 
     const tabs = el("div", "tlt-tabs");
+    // 「任务」页签上的数量角标：像消息提醒一样标出"今天到期 + 逾期"的未完成条数（设置里可关，默认开）
+    const badgeN = this.store.settings.taskBadge === false ? 0 : this.dueBadgeCount();
     [["today", T("日历")], ["ms", T("里程碑")], ["month", T("任务")], ["staff", T("人员")], ["ideas", T("随手记")], ["draw", T("随手画")]].forEach(([k, label]) => {
       const b = el("button", "tlt-tab" + (this.tab === k ? " on" : ""), T(label));
       b.dataset.tab = k;
+      if (k === "month" && badgeN > 0) {
+        const n = el("i", "tlt-tabnum", badgeN > 99 ? "99+" : String(badgeN));
+        n.title = T("今天到期 + 逾期：{n} 条", { n: badgeN });
+        b.appendChild(n);
+      }
       tabs.appendChild(b);
     });
     m.appendChild(tabs);
@@ -1041,6 +1096,8 @@ export class WorkbenchView extends ItemView {
         const c = el("span", "tlt-chipq");
         c.dataset.sched = t.id;
         c.textContent = `${t.title}${t.wl ? " · " + t.wl + "%" : ""}`;
+        const lateDays = t.due ? -dayDiff(todayISO(), t.due) : 0;    // 相对"今天"算，和任务视图同一个口径
+        if (lateDays > 0) c.appendChild(el("span", "tlt-chip-late", " · " + T("逾期 {n} 天", { n: lateDays })));
         c.title = `${t.title}${stateLabel(t) ? " · " + stateLabel(t) : ""}`;   // 状态补充在悬停里，不占地方
         const sb = stateBarOf(t);            // 竖条要最后插：textContent 会把已挂上的子节点清掉
         if (sb) c.insertBefore(sb, c.firstChild);
@@ -1125,9 +1182,18 @@ export class WorkbenchView extends ItemView {
         if (this.store.logs.some((l) => l.due === k && l.taskFile === t.file && l.title === t.title)) return false;
         if (!inScope(t)) return false;
         if (mineOnly && !t.owners.includes(me)) return false;
-        const dueOk = t.due === k || (span && !!t.start && !!t.due && t.start <= k && t.due >= k);
+        // 候选有三条路（"这天要做的"＝这天能排的事）：
+        //   ① 📅 ≤ 这天：逾期 / 当天到期的（用户 2026-11-23：逾期的不能消失）——两种口径都算；
+        //   ② 开展中：🛫 ≤ 这天——"跨天任务每天都算"，**不受"看多远"限制**（用户 2026-11-26：
+        //      新建的任务走了 🛫=今天、📅 排到窗口外，结果整个消失）；
+        //   ③ 还没开工、但 📅 落在"看多远"窗口内——提前排得进。
+        //   「看多远」现在只管 ③（以前它把 ② 也一起挡了）。
+        const startedByK = !!t.start && t.start <= k;
+        const withinWindow = (d: string) => !limit || d <= limit;
+        const dueOk = (!!t.due && t.due <= k)
+          || (span && !!t.due && startedByK)
+          || (span && !!t.due && !!t.start && !startedByK && withinWindow(t.due));
         if (!dueOk) return false;
-        if (span && limit && t.due && t.due > limit) return false;      // 近期窗口
         return true;
       })
       .sort((a, b) =>
@@ -1517,7 +1583,8 @@ export class WorkbenchView extends ItemView {
     head.appendChild(l1);
     const counts = this.taskDim === "run"
       ? T("{a} 逾期 / {b} 进行中", { a: m.late.length, b: m.todo.length + m.pending.length })
-      : T("{a} 逾期 / {b} 要做 / {c} 已完成 / {d} 未分配里程碑 / {e} 待排期", { a: m.late.length, b: m.todo.length, c: m.done.length, d: m.orphans.length, e: m.pending.length });
+      : T("{a} 逾期 / {b} 要做 / {c} 已完成 / {d} 未分配里程碑 / {e} 待排期 / {f} 更远",
+          { a: m.late.length, b: m.todo.length, c: m.done.length, d: m.orphans.length, e: m.pending.length, f: (m.later ?? []).length });
     if (this.tier === "phone") {
       // 手机档：标签与计数并成一行（控制区已经占三行，省一行给列表）
       l1.appendChild(el("span", "tlt-th-cnt", " · " + counts));
@@ -1580,12 +1647,15 @@ export class WorkbenchView extends ItemView {
       ["late", T("已逾期"), m.late, "#E5534B"],
       ["wip", T("进行中"), [...m.todo, ...m.pending], "#5B6CFF"],
     ] : [
-      ["late", T("{l}逾期", { l: label }), m.late, "#E5534B"],
+      // 「逾期」是状态、不受维度限制，所以标签不带前缀；其余带「本月/本周」前缀
+      ["late", T("逾期"), m.late, "#E5534B"],
       ["todo", T("{l}要做", { l: label }), m.todo, "#5B6CFF"],
       ["done", T("{l}已完成", { l: label }), m.done, "#4FB59A"],
       ["orphans", T("未分配里程碑"), m.orphans, "#E8B04B"],
       ["pending", T("待排期（未分配时间）"), m.pending, "#8B7CF6"],
     ];
+    // 「更远」只在有维度的档位出现（维度=全部时它天然为空）
+    if (this.taskDim !== "all") groups.push(["later", T("更远"), m.later ?? [], "#45B7C9"]);
     const openKeys = new Set(this.store.settings.taskGroupsOpen ?? []);
     // 从概览点筛选进来、或在任务页搜索时，自动展开有内容的组（否则点进来一片折叠，像坏了）；
     // 这只是"临时展开"，不写进记忆。
@@ -1665,17 +1735,25 @@ export class WorkbenchView extends ItemView {
         pending: open.filter((t) => !t.due),
       };
     }
-    // 「今天」：逾期的一律算今天的活儿；已完成的按"今天完成的"算
-    const lateIn = (d: string) => (dim === "d" ? d < today : inDim(d));
+    // 已完成的按"这个窗口里完成/到期的"算
     const doneIn = (t: Task) => (dim === "d" ? t.doneAt === today || t.due === today : inDim(t.due));
     const noDue = all.filter((t) => !t.done && !t.due);
     return {
-      late: all.filter((t) => !t.done && t.due && t.due < today && lateIn(t.due)),
-      todo: all.filter((t) => !t.done && t.due && t.due >= today && inDim(t.due)),
+      // 「逾期」不再受维度窗口限制：📅 过了就是逾期，哪怕是上个月的（用户 2026-11-26：
+      // 未完成的活不该因为窗口而整个消失）
+      late: all.filter((t) => !t.done && t.due && t.due < today),
+      // 「要做」= 📅 落在当前窗口里的 + **已经开工的**（🛫 已到，哪怕 📅 在窗口之外）。
+      // 用户 2026-11-26：今天新建的任务因为 📅 排到下个月，在"本月"视图里五个组一个都不沾、
+      // 整个消失——已经开工的就是"现在的事"，不该被窗口挡住。还没开工、📅 又在窗口外的仍然不进（窗口挡它们）。
+      todo: all.filter((t) => !t.done && t.due && t.due >= today
+        && (inDim(t.due) || (!!t.start && t.start <= today))),
       done: all.filter((t) => t.done && doneIn(t)),
       // 没里程碑、也没排期：最容易掉地上的那一类，单独列一张清单（不和「待排期」重复）
       orphans: noDue.filter((t) => !t.milestone),
       pending: noDue.filter((t) => !!t.milestone),
+      // 「更远」：📅 在窗口之外的未来活（还没到窗口里的）。单独一组收着，默认折叠；
+      // 这样"未完成的活在任何维度下都看得见"。维度=全部时天然为空，就不画这一组。
+      later: dim === "all" ? [] : all.filter((t) => !t.done && !!t.due && t.due >= today && !inDim(t.due)),
     };
   }
 

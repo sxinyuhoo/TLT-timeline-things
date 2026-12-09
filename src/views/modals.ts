@@ -1757,19 +1757,9 @@ export class IdeaModal extends TltModal {
         chip.appendChild(x);
         tagWrap.appendChild(chip);
       });
-      const add = el("input", "tlt-tagin");
-      add.placeholder = tags.length ? T("再加…") : T("加标签，回车");
-      add.onkeydown = (e) => { void (async () => {
-        if (e.key !== "Enter") return;
-        const v = (e.target as HTMLInputElement).value.trim().replace(/^#/, "");
-        if (!v) return;
-        if (!tags.includes(v)) tags.push(v);
-        if (!this.store.tags.includes(v)) await this.store.addTag(v);
-        (e.target as HTMLInputElement).value = "";
-        paint(); paintLib();
-        tagWrap.querySelector<HTMLInputElement>(".tlt-tagin")?.focus();
-      })(); };
-      tagWrap.appendChild(add);
+      // 这里原来还有一个"随手输一个标签"的输入框：它会顺手把标签写进**共享标签库**，
+      // 于是随手记里随手打的标签会跑到任务详情的标签候选里。用户 2026-11-30 明确要它去掉——
+      // 现在加标签只有一条路：下面的「标签库（点一下加入，✎ 修改）」。
     };
     paint();
     contentEl.appendChild(tagWrap);

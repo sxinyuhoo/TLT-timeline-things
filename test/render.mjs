@@ -353,7 +353,12 @@ await t("页签顺序：里程碑在任务前面，随手记后是随手画", as
   document.body.empty();
   const v = mount(WorkbenchView);
   await v.onOpen();
-  const labels = [...document.querySelectorAll(".tlt-tab")].map((b) => b.textContent);
+  // 「任务」页签右上角可能挂着数量角标，页签名要把它摘掉再比
+  const labels = [...document.querySelectorAll(".tlt-tab")].map((b) => {
+    const c = b.cloneNode(true);
+    c.querySelectorAll(".tlt-tabnum").forEach((x) => x.remove());
+    return c.textContent.trim();
+  });
   assert.equal(labels.join("/"), "日历/里程碑/任务/人员/随手记/随手画");
   v.tab = "draw";
   await v.render();
@@ -901,13 +906,13 @@ await t("点星图上的任务：只读详情 + 打开任务", async () => {
   assert.ok((box.value || "").length > 0, "详情弹窗里标题是空的");
 });
 
-await t("切到本月：五组 + 任务行", async () => {
+await t("切到本月：六组（含「更远」）+ 任务行", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
   await view.onOpen();
   view.tab = "month";
   await view.render();
-  assert.equal(document.querySelectorAll(".tlt-mgrp").length, 5);
+  assert.equal(document.querySelectorAll(".tlt-mgrp").length, 6);   // 逾期 / 要做 / 已完成 / 未分配里程碑 / 待排期 / 更远
   const names = [...document.querySelectorAll(".tlt-mgh")].map((h) => h.textContent);
   assert.ok(names.some((x) => x.includes("未分配里程碑")), `该有「未分配里程碑」这一组：${names.join(" / ")}`);
   assert.ok(document.querySelectorAll(".tlt-task").length >= 3);
@@ -1419,11 +1424,110 @@ await t("日历口径在 definitions 里也有一份（1.13+ 的设置页读的�
   await tab.setControlValue("dayTaskScope", "span");
 });
 
+await t("「任务」页签角标：数今天到期+逾期；设置里可关（默认开）", async () => {
+  document.body.empty();
+  const inst = makePlugin();                     // 真插件：设置页和视图共用同一份 settings
+  const view = new WorkbenchView(leaf, inst);
+  view.containerEl = document.createElement("div");
+  view.contentEl = document.createElement("div");
+  view.containerEl.appendChild(view.contentEl);
+  document.body.appendChild(view.containerEl);
+  await view.onOpen();
+  const settingTab = new TLTSettingTab(app, inst);
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const d = (k) => { const x = new Date(Date.now() + k * 864e5); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
+  Object.keys(files).forEach((k) => { if (k.startsWith("TLT/tasks/")) delete files[k]; });
+  files["TLT/tasks/角标演示.md"] = `# 角标演示（测试）\n\n## 一期\n\n`
+    + `- [ ] 今天到期的甲 📅 ${d(0)} [scope:: 工作] [created:: ${d(-3)}]\n`
+    + `- [ ] 今天到期的乙 📅 ${d(0)} [scope:: 工作] [created:: ${d(-3)}]\n`
+    + `- [ ] 早就逾期的丙 📅 ${d(-4)} [scope:: 工作] [created:: ${d(-9)}]\n`
+    + `- [ ] 以后要做的丁 📅 ${d(5)} [scope:: 工作] [created:: ${d(-1)}]\n`
+    + `- [ ] 没排期的戊 [scope:: 工作] [created:: ${d(-1)}]\n`
+    + `- [x] 已经做完的己 📅 ${d(-2)} [done:: ${d(-1)}] [scope:: 工作] [created:: ${d(-9)}]\n`;
+  await view.store.load();
+  const badgeOf = () => [...view.contentEl.querySelectorAll(".tlt-tab")].map((b) => ({
+    页签: b.dataset.tab, 角标: b.querySelector(".tlt-tabnum")?.textContent || "" }));
+
+  view.store.settings.taskBadge = undefined;      // 没写过 = 默认开
+  view.tab = "today";
+  await view.render();
+  let bs = badgeOf();
+  const monthTab = bs.find((x) => x.页签 === "month");
+  assert.equal(monthTab.角标, "3", `角标＝今天到期 2 + 逾期 1：${JSON.stringify(bs)}`);
+  assert.ok(bs.filter((x) => x.角标).length === 1, `角标只挂在「任务」页签上：${JSON.stringify(bs)}`);
+  const badge = [...view.contentEl.querySelectorAll(".tlt-tab")].find((b) => b.dataset.tab === "month").querySelector(".tlt-tabnum");
+  assert.match(badge.title, /今天到期 \+ 逾期：3 条/, `角标悬停要写清口径：${badge.title}`);
+
+  // 关掉：界面上立刻没有角标（设置面板走的是 setControlValue → refreshAll）
+  await settingTab.setControlValue("taskBadge", false);
+  await new Promise((r) => setTimeout(r, 120));
+  await view.render();
+  assert.equal(badgeOf().find((x) => x.页签 === "month").角标, "", "关掉之后不该再有角标");
+  assert.equal(inst.settings.taskBadge, false, "关掉要落进设置");
+
+  // 设置项本身：声明式里要有这个开关（1.13+ 读那份）
+  const defs = settingTab.getSettingDefinitions();
+  const toggle = defs.flatMap((x) => x.items ?? [x]).find((x) => x.control?.key === "taskBadge");
+  assert.ok(toggle, "声明式设置里要有 taskBadge");
+  assert.equal(toggle.control.type, "toggle", `该是开关控件：${toggle?.control?.type}`);
+  assert.equal(toggle.control.defaultValue, true, "默认值是开");
+  assert.equal(settingTab.getControlValue("taskBadge"), false, "刚关掉，读出来该是 false");
+  await settingTab.setControlValue("taskBadge", true);
+  assert.equal(settingTab.getControlValue("taskBadge"), true, "再打开读出来该是 true");
+
+  // 一条都不沾（全做完/全在未来）→ 不显示角标
+  await settingTab.setControlValue("taskBadge", true);
+  files["TLT/tasks/角标演示.md"] = `# 角标演示（测试）\n\n## 一期\n\n- [ ] 以后要做的丁 📅 ${d(5)} [scope:: 工作] [created:: ${d(-1)}]\n`;
+  await view.store.load();
+  await view.render();
+  assert.equal(badgeOf().find((x) => x.页签 === "month").角标, "", "没有今天到期/逾期的就不显示角标");
+  delete files["TLT/tasks/角标演示.md"];
+  view.store.settings.taskBadge = undefined;
+});
+
+await t("跨天跟进：第二天打开（心跳错过也算）日历滚到今天；停在未来/当天不抢", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const d = (k) => { const x = new Date(Date.now() + k * 864e5); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
+  const today = d(0), yesterday = d(-1), tomorrow = d(1);
+
+  // ① 跨天 + 停在昨天 → 跟到今天（哪怕当时不在日历页签上）
+  view.tab = "month"; view.calView = "d"; view.viewDate = yesterday;
+  view.nowDay = yesterday;                          // 假装"上次看到的一天"还是昨天
+  view.tickNow(new Date());
+  assert.equal(view.viewDate, today, `跨天后该跟到今天：${view.viewDate}`);
+
+  // ② 停在未来 → 不动（用户特意翻到明天看）
+  view.viewDate = tomorrow; view.nowDay = yesterday;
+  view.tickNow(new Date());
+  assert.equal(view.viewDate, tomorrow, "停在未来的不该被拽回来");
+
+  // ③ 在别的页签上跨天：角标要就地更新（数量归"今天"，不能等下次重画）
+  view.tab = "month"; view.calView = "d"; view.viewDate = yesterday;
+  view.nowDay = yesterday;
+  await view.render();
+  const tabBtn = [...view.contentEl.querySelectorAll(".tlt-tab")].find((b) => b.dataset.tab === "month");
+  view.tickNow(new Date());
+  assert.ok(tabBtn.querySelector(".tlt-tabnum"), "跨天后角标要还在（就地刷新那条路）");
+
+  // ④ 心跳根本没跑（睡了一夜）：重画时的兜底也要跟
+  view.viewDate = yesterday; view.nowDay = yesterday;
+  await view.render();
+  assert.equal(view.viewDate, today, "重画也要把日历跟到今天");
+
+  // ⑤ 同一会话里手动翻到昨天：没跨天，不许抢
+  view.viewDate = yesterday; view.nowDay = today;
+  await view.render();
+  assert.equal(view.viewDate, yesterday, "没跨天时别抢用户的浏览位置");
+});
+
 await t("「改日期 / 时间…」：手动把日程挪到别的天与时间段（不用先删再建）", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
   await view.onOpen();
-  files["TLT/logs/2026-11.md"] = `# 记录 2026-11\n\n## ${D}\n\n- 09:30–11:00 要挪走的记录\n`;
+  files["TLT/logs/2026-11.md"] = `# 记录 2026-11\n\n## ${D}\n\n- 09:30–11:00 要挪走的记录\n  > 第一行：谈了什么\n  > 第二行：下一步\n`;
   await view.store.load();
   view.tab = "today"; view.calView = "d"; view.viewDate = D;
   await view.render();
@@ -1446,7 +1550,21 @@ await t("「改日期 / 时间…」：手动把日程挪到别的天与时间�
   assert.ok(src.includes("## 2026-11-20"), `日期要挪过去：${src}`);
   assert.ok(/13:00\s*[–-]\s*14:30/.test(src), `时间要改掉：${src}`);
   assert.ok(!src.includes("09:30–11:00 要挪走的记录"), "旧位置不该还留着");
-  delete files["TLT/logs/2026-11.md"];
+  // 用户 2026-11-30 报：搬完之后正文重复了一份（newLogLine 已经带了 `  > 正文`，这里又拼了一遍）
+  assert.equal((src.match(/第一行：谈了什么/g) || []).length, 1, `正文不许重复：\n${src}`);
+  assert.ok(src.includes("第二行：下一步"), "正文要跟着搬过去");
+  assert.ok(src.indexOf("第一行：谈了什么") > src.indexOf("13:00–14:30"), "正文要在挪过去的那条下面");
+
+  // 跨月搬也要不重复（同一个毛病的另一条分支）
+  await view.store.load();
+  const lg = view.store.logs.find((x) => x.title === "要挪走的记录");
+  assert.ok(lg, "重读后要有这条记录");
+  await view.store.moveLogToDate(lg, "2026-12-03");
+  const dec = files["TLT/logs/2026-12.md"] || "";
+  assert.ok(dec.includes("## 2026-12-03"), `跨月要落到 12 月文件：${dec}`);
+  assert.equal((dec.match(/第一行：谈了什么/g) || []).length, 1, `跨月搬也不许重复：\n${dec}`);
+  assert.ok(!(files["TLT/logs/2026-11.md"] || "").includes("第一行：谈了什么"), "原文件里要清干净");
+  delete files["TLT/logs/2026-11.md"]; delete files["TLT/logs/2026-12.md"];
 });
 
 await t("块里面名称优先：矮块收掉时间行；标题可换两行（CSS 断言）", async () => {
@@ -1607,6 +1725,7 @@ await t("日视图清单：我的 / 归属 / 近期窗口 / 折叠 10 条（0.9.
     `- [ ] 没分派的开展工作 🛫 2026-11-01 📅 2026-11-15 [scope:: 工作] [created:: 2026-11-01]`,
     `- [ ] 我的个人事项 🛫 2026-11-01 📅 2026-11-15 [owner:: [[甲]]] [scope:: 个人] [created:: 2026-11-01]`,
     `- [ ] 我的远期活 🛫 2026-11-01 📅 2026-12-31 [owner:: [[甲]]] [scope:: 工作] [created:: 2026-11-01]`,
+    `- [ ] 我的更远未开工 🛫 2026-12-15 📅 2026-12-31 [owner:: [[甲]]] [scope:: 工作] [created:: 2026-11-01]`,
     `- [ ] 今天截止的活 📅 ${D2} [owner:: [[甲]]] [scope:: 工作] [created:: 2026-11-01]`,
   ];
   files["TLT/tasks/清单口径.md"] = `# 清单口径（测试）\n\n## 一期\n\n${lines.join("\n")}\n`;
@@ -1622,7 +1741,9 @@ await t("日视图清单：我的 / 归属 / 近期窗口 / 折叠 10 条（0.9.
   let all = titles();
   assert.ok(all.includes("别人的开展工作"), `没设我是谁时不该按人员过滤：${all.join(" / ")}`);
   assert.ok(all.includes("我的个人事项"), "默认应该工作+个人都看");
-  assert.ok(!all.includes("我的远期活"), "📅 超过 7 天的不该进来");
+  // 2026-11-26 改：已经开工的（🛫 已到）不管 📅 多远都要在；窗口只管还没开工的
+  assert.ok(all.includes("我的远期活"), "已开工的即使 📅 超过 7 天也要在");
+  assert.ok(!all.includes("我的更远未开工"), "还没开工、📅 又在窗口外的不该进来");
   assert.ok(view.contentEl.querySelector(".tlt-box-filters"), "要有过滤条");
   assert.deepEqual([...view.contentEl.querySelectorAll(".tlt-box-filters .tlt-mini")].map((b) => b.textContent),
     ["全部", "工作", "个人"], "没设「我是谁」时不显示「我的」");
@@ -1650,6 +1771,7 @@ await t("日视图清单：我的 / 归属 / 近期窗口 / 折叠 10 条（0.9.
   view.store.settings.recentDays = 0;
   await view.render();
   assert.ok(titles().includes("我的远期活"), "0 = 不设上限，远期要回来");
+  assert.ok(titles().includes("我的更远未开工"), "0 = 不设上限：还没开工的远期也要回来（窗口关掉）");
   view.store.settings.recentDays = 7;
 
   // ⑤ 10 条上限 + 展开（另外补 9 条今天的活，让"我的"总数超过 10）
@@ -1958,7 +2080,7 @@ await t("任务页分组：默认折叠、按组名共享记忆、组内插细�
   store.settings.taskGroupsOpen = [];
   const view = mount(WorkbenchView);
   await view.onOpen();
-  view.tab = "month"; view.taskDim = "m";        // 任务页的页签值就叫 month
+  view.tab = "month"; view.taskDim = "all";      // 任务页的页签值就叫 month；用 all 免得夹具日期跨月时飘
   await view.render();
 
   const grp = (key) => [...view.contentEl.querySelectorAll(".tlt-mgrp")].find((g) => g.querySelector(`.tlt-mgh[data-grpk="${key}"]`));
@@ -2028,6 +2150,93 @@ await t("任务页分组：默认折叠、按组名共享记忆、组内插细�
 
   store.settings.taskGroupsOpen = prevOpen ?? [];
   delete files["TLT/tasks/分组演示.md"];
+});
+
+await t("已开工的任务不被窗口挡住：任务视图（含今天/本月）与日历候选都要看得见", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const d = (k) => { const x = new Date(Date.now() + k * 864e5); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
+  // 今天开工、截止排到 40 天后（跨月）：以前任务视图五个组一个都不沾、日历也不列（用户 2026-11-26 报）
+  files["TLT/tasks/新任务可见.md"] = `# 新任务可见（测试）\n\n## 一期\n\n`
+    + `- [ ] 今天开工以后的活 🛫 ${d(0)} 📅 ${d(40)} [scope:: 工作] [created:: ${d(0)}]\n`
+    + `- [ ] 还没开工的远期活 🛫 ${d(30)} 📅 ${d(45)} [scope:: 工作] [created:: ${d(0)}]\n`;
+  await view.store.load();
+  Object.assign(view.store.settings, { whoAmI: "", dayTaskScope: "span", dayWho: "all", dayScope: "all", recentDays: 7 });
+
+  const todoTitles = () => [...view.contentEl.querySelectorAll('.tlt-mgrp .tlt-mgh[data-grpk="todo"]')]
+    .flatMap((h) => [...h.parentElement.querySelectorAll(".tlt-task-tx")].map((x) => x.textContent));
+  view.tab = "month";
+  for (const dim of ["d", "w", "m"]) {
+    view.taskDim = dim;
+    await view.render();
+    const titles = todoTitles();
+    assert.ok(titles.includes("今天开工以后的活"), `dim=${dim} 的「要做」要收开工的（哪怕 📅 在窗口外）：${titles.join(" / ")}`);
+    assert.ok(!titles.includes("还没开工的远期活"), `dim=${dim}：「还没开工 + 📅 在窗口外」的仍然不进`);
+  }
+
+  // 日历：span 模式下，窗口（7 天）不该挡已开工的
+  view.tab = "today"; view.calView = "d"; view.viewDate = d(0);
+  await view.render();
+  const chips = [...view.contentEl.querySelectorAll(".tlt-chipq")].map((c) => c.textContent || "");
+  assert.ok(chips.some((x) => x.startsWith("今天开工以后的活")), `已开工的要进候选（📅 40 天后）：${chips.join(" / ")}`);
+  assert.ok(!chips.some((x) => x.startsWith("还没开工的远期活")), `还没开工、窗口外的不进候选：${chips.join(" / ")}`);
+  delete files["TLT/tasks/新任务可见.md"];
+});
+
+await t("未完成的活不会因为维度窗口消失：已开工→要做；还没开工、📅 在窗口外→「更远」", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const d = (k) => { const x = new Date(Date.now() + k * 864e5); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
+  files["TLT/tasks/更远演示.md"] = `# 更远演示（测试）\n\n## 一期\n\n`
+    + `- [ ] 还没开工的远期活 🛫 ${d(30)} 📅 ${d(45)} [scope:: 工作] [created:: ${d(0)}]\n`
+    + `- [ ] 今天开工的长活 🛫 ${d(0)} 📅 ${d(40)} [scope:: 工作] [created:: ${d(0)}]\n`;
+  await view.store.load();
+  const groupTitles = (key) => {
+    const h = [...view.contentEl.querySelectorAll(`.tlt-mgh[data-grpk="${key}"]`)][0];
+    return h ? [...h.parentElement.querySelectorAll(".tlt-task-tx")].map((x) => x.textContent) : [];
+  };
+  view.tab = "month"; view.taskDim = "d";
+  await view.render();
+  assert.ok(groupTitles("todo").includes("今天开工的长活"), `已开工的要进「要做」：${groupTitles("todo").join(" / ")}`);
+  assert.ok(groupTitles("later").includes("还没开工的远期活"), `还没开工、窗口外的要进「更远」：${groupTitles("later").join(" / ")}`);
+  assert.ok(!groupTitles("todo").includes("还没开工的远期活"), "还没开工的不该混进「要做」");
+
+  view.taskDim = "all";
+  await view.render();
+  assert.equal(view.contentEl.querySelectorAll('.tlt-mgh[data-grpk="later"]').length, 0, "维度=全部时不该再有「更远」组");
+  assert.ok(groupTitles("todo").includes("还没开工的远期活"), "全部维度下它应该回到「要做」");
+  delete files["TLT/tasks/更远演示.md"];
+});
+
+await t("日视图「这天要做的」：逾期任务也要列出来（红竖条 + 逾期 N 天），已完成的不出现", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  const D2 = "2026-11-11";
+  files["TLT/tasks/逾期候选.md"] = `# 逾期候选（测试）\n\n## 一期\n\n`
+    + `- [ ] 今天到期的活 📅 ${D2} [scope:: 工作] [created:: 2026-11-01]\n`
+    + `- [ ] 早就该做的活 📅 2026-11-03 [scope:: 工作] [created:: 2026-11-01]\n`
+    + `- [x] 逾期但做完了 📅 2026-11-03 [done:: 2026-11-05] [scope:: 工作] [created:: 2026-11-01]\n`;
+  await view.store.load();
+  Object.assign(view.store.settings, { whoAmI: "", dayTaskScope: "due", dayWho: "all", dayScope: "all", recentDays: 7 });
+  view.tab = "today"; view.calView = "d"; view.viewDate = D2;
+  await view.render();
+  const chips = () => [...view.contentEl.querySelectorAll(".tlt-chipq")];
+  const chipOf = (title) => chips().find((c) => (c.textContent || "").startsWith(title));
+  const late = chipOf("早就该做的活");
+  assert.ok(late, `逾期任务要出现在「这天要做的」里（原来会整个消失）：${chips().map((c) => c.textContent).join(" / ")}`);
+  assert.ok(late.querySelector(".tlt-sbar.late"), "逾期要用任务视图同一套色块：红竖条");
+  assert.match(late.textContent, /逾期 \d+ 天/, `要标出逾期几天：${late.textContent}`);
+  assert.ok(!chipOf("逾期但做完了"), "已完成的逾期任务不该出现");
+  const order = chips().map((c) => c.textContent || "");
+  const iToday = order.findIndex((x) => x.startsWith("今天到期的活"));
+  const iLate = order.findIndex((x) => x.startsWith("早就该做的活"));
+  assert.ok(iToday >= 0 && iLate > iToday, `今天到期的要排在逾期前面：${order.join(" / ")}`);
+  delete files["TLT/tasks/逾期候选.md"];
 });
 
 await t("左栏可折叠写进设置；消息中心是浮层（点 ✕ 关、点工作台也关）", async () => {
@@ -2796,6 +3005,58 @@ await t("随手记详情：一句话输入框是圆角框（和其他框一致�
   assert.ok(!/border:\s*0/.test(m[1]), "不该再是只有下划线的样式");
 });
 
+await t("「我是谁」候选不再卡在旧快照：数据一变就重算；当前值永远在候选里", async () => {
+  const inst = makePlugin();
+  // ① 数据变更回调要能把设置页的"定义快照"重算一次（1.13+ 的 renderTab 用的是缓存那份）
+  let called = 0;
+  inst.settingTab = { update: () => { called += 1; } };
+  inst.refreshSettingOptions();
+  assert.equal(called, 1, "refreshSettingOptions 要调 settingTab.update()");
+  inst.settingTab = {};                       // 老客户端上可能没有 update
+  inst.refreshSettingOptions();               // 不该抛
+  assert.ok(true, "没有 update 也不该抛");
+
+  // ② 当前设的那个人必须留在候选里（crew 里改名/删人也别让下拉退回"不设置"）
+  files["TLT/crew/在册的人.md"] = `---\ntlt: staff\nrole: 算法\n---\n`;
+  inst.settings.whoAmI = "不在册的老名字";
+  await inst.store.load();
+  const tab2 = new TLTSettingTab(app, inst);
+  const flat = tab2.getSettingDefinitions().flatMap((d) => (d.type === "group" ? d.items : [d]));
+  const who = flat.find((x) => x.control?.key === "whoAmI");
+  assert.ok(who, "声明式里要有我是谁");
+  const opts = Object.keys(who.control.options);
+  assert.ok(opts.includes("在册的人"), `crew 里的人要在：${opts.join(",")}`);
+  assert.ok(opts.includes("不在册的老名字"), `当前值即使不在 crew 也要留着：${opts.join(",")}`);
+  inst.settings.whoAmI = "";
+  delete files["TLT/crew/在册的人.md"];
+});
+
+await t("随手记弹窗：加标签只剩「标签库」一条路（自由输入框已去掉，不再顺手写共享标签库）", async () => {
+  document.body.empty();
+  const keep = { ideas: files["TLT/ideas.md"], tags: files["TLT/tags.md"], task: files["TLT/tasks/示例项目.md"] };
+  files["TLT/ideas.md"] = `# 想法池\n\n- 标签口径的速记 [at:: ${D}]\n`;
+  files["TLT/tags.md"] = "# 标签\n\n- 论文\n";
+  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 带标签的活 📅 ${D} [tags:: 抽检] [created:: ${D}]\n`;
+  await store.load();
+  const beforeTags = [...store.tags];
+  const it = store.ideas.find((x) => x.title.includes("标签口径的速记"));
+  assert.ok(it, "夹具随手记要在");
+  const modal = new IdeaModal(leaf.app ?? plugin.app, store, it, () => {});
+  modal.open();
+  await new Promise((r) => window.setTimeout(r, 140));
+
+  assert.ok(!modal.contentEl.querySelector(".tlt-tagin"), "那个自由输入的标签框要去掉（用户 2026-11-30）");
+  const libItem = [...modal.contentEl.querySelectorAll(".tlt-taglib-i")].find((x) => (x.textContent || "").includes("抽检"));
+  assert.ok(libItem, `标签库里要有任务用过的标签：${[...modal.contentEl.querySelectorAll(".tlt-taglib-i")].map((x) => x.textContent).join(" / ")}`);
+  libItem.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 60));
+  assert.ok([...modal.contentEl.querySelectorAll(".tlt-tagchip")].some((c) => (c.textContent || "").includes("抽检")), "点标签库要能加到这条随手记上");
+  assert.deepEqual([...store.tags], beforeTags, "只是点选已有标签，不该往共享标签库写东西");
+  modal.close();
+
+  files["TLT/ideas.md"] = keep.ideas; files["TLT/tags.md"] = keep.tags; files["TLT/tasks/示例项目.md"] = keep.task;
+});
+
 await t("随手记详情：默认预览（渲染态）、待办点一下就勾上、可切编辑", async () => {
   document.body.empty();
   files["TLT/ideas.md"] = `# 想法池\n\n- 带待办的速记 [at:: ${D}]\n  > - [ ] 第一步\n  > - [ ] 第二步\n`;
@@ -3390,7 +3651,8 @@ await t("日历档位：日/周/月/年切换，导航按档位步进", async ()
   document.querySelector('[data-dnav="1"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await new Promise((r) => window.setTimeout(r, 120));
   const bm = new Date(beforeM + "T00:00:00");
-  assert.equal(view.viewDate, `${bm.getFullYear()}-${pad(bm.getMonth() + 2 > 12 ? 1 : bm.getMonth() + 2)}-01`, `月视图的 › 该跳一个月：${beforeM} → ${view.viewDate}`);
+  bm.setMonth(bm.getMonth() + 1);          // 用 Date 算：跨年（12 月 → 次年 1 月）也对
+  assert.equal(view.viewDate, `${bm.getFullYear()}-${pad(bm.getMonth() + 1)}-01`, `月视图的 › 该跳一个月：${beforeM} → ${view.viewDate}`);
 
   document.querySelector('[data-calview="y"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await new Promise((r) => window.setTimeout(r, 120));
@@ -5102,7 +5364,7 @@ await t("点页签一次只切一次（监听不重复）", async () => {
   btn.click();
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(document.querySelectorAll(".tlt-tab.on").length, 1);
-  assert.equal(document.querySelectorAll(".tlt-mgrp").length, 5);   // 逾期 / 要做 / 已完成 / 未分配里程碑 / 待排期
+  assert.equal(document.querySelectorAll(".tlt-mgrp").length, 6);   // 逾期 / 要做 / 已完成 / 未分配里程碑 / 待排期 / 更远   // 逾期 / 要做 / 已完成 / 未分配里程碑 / 待排期
 });
 
 /* ---------- 6) 消息中心：聚焦 / 取消 / 右侧面板 ---------- */
