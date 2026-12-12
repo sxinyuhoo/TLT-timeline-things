@@ -915,6 +915,7 @@ export class Store {
   async setTitle(t: Task, title: string) {
     const body = title.trim();
     if (!body) return false;
+    const fromTitle = t.title;                 // 改名前的旧标题：同步事件行时按它认领，别把别的任务的事件也改了
     const ok = await this.patchLine(t.file, t.line, (l) => {
       const m = /^(\s*[-*+]\s+\[[ xX]\]\s+)(.*)$/.exec(l);
       if (!m) return l;
@@ -925,12 +926,18 @@ export class Store {
       return `${m[1]}${body}${tail ? " " + tail : ""}`;
     }, t.title);
     // 方案C：日程事件行里的标题是任务的镜像，改名后一起同步（不然块上还挂着老名字）
-    if (ok) await this.syncTaskEventTitles(t, body);
+    if (ok) await this.syncTaskEventTitles(t, body, fromTitle);
     return ok;
   }
 
-  /** 任务改名后：把它名下所有日程事件行里的标题换成新的（按 [todo:: 任务文件] 认领，顺带修好历史不同步的） */
-  async syncTaskEventTitles(t: Task, title: string): Promise<number> {
+  /**
+   * 任务改名后：把**这条任务名下**的日程事件行标题换成新的。
+   *
+   * 关键：一个项目文件（[todo::] 指向的那个）里有很多条任务，事件行上的 `[todo:: 文件]`
+   * 只说明"哪个文件"，**认哪条任务要看行上的标题**。所以只改「标题 === 改名前的旧标题」的行；
+   * 以前按文件一刀切，改一条任务会把同文件里其它任务的日程块全部改名（用户 2026-12-11 报）。
+   */
+  async syncTaskEventTitles(t: Task, title: string, fromTitle = t.title): Promise<number> {
     let n = 0;
     const paths = [...new Set(this.logs.filter((l) => l.taskFile === t.file).map((l) => l.file))];
     for (const path of paths) {
@@ -940,12 +947,25 @@ export class Store {
         if (!line.includes(`[todo:: ${t.file}]`)) return line;
         const m = /^(\s*[-*+]\s+(?:\d{2}:\d{2}\s*(?:[–-]|~)\s*\d{2}:\d{2}\s+)?)(.*)$/.exec(line);
         if (!m) return line;
+        const cur = m[2].replace(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, "").trim();
+        if (cur !== fromTitle) return line;    // 不是这条任务的事件——别动
         const fields = (m[2].match(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g) || []).join(" ");
         n += 1;
         return `${m[1]}${title}${fields ? " " + fields : ""}`;
       }).join("\n"));
     }
     return n;
+  }
+
+  /**
+   * 一条日程事件到底挂在哪条任务上：**先按"文件 + 标题"精确认领**。
+   * 标题对不上时，只有该文件里**只有一条任务**才敢兜底——文件里有多条任务时瞎猜，
+   * 会把 B 的事件当成 A 的（同样的坑，2026-12-11 一起修）。
+   */
+  taskForEvent(log: Task): Task | undefined {
+    if (!log.taskFile) return undefined;
+    const same = this.tasks.filter((x) => x.kind === "task" && x.file === log.taskFile);
+    return same.find((x) => x.title === log.title) ?? (same.length === 1 ? same[0] : undefined);
   }
 
   /** 把一条任务（连同缩进步骤）搬到另一个项目/里程碑下 */

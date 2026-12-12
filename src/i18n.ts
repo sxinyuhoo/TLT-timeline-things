@@ -910,6 +910,12 @@ export const EN: Record<string, string> = {
   "像消息提醒一样，在「任务」页签右上角标出「今天到期 + 逾期」的未完成条数。不想看就关掉（默认开）。":
     "A message-style badge at the top-right of the Tasks tab showing how many undone tasks are due today or overdue. Turn it off to hide (on by default).",
   "今天到期 + 逾期：{n} 条": "{n} due today or overdue",
+  "改这条的名字…": "Rename this block…",
+  "只改这一条日程事件的名字（不会动任务本身）；用在「这条块挂错了」的时候。":
+    "Rename only this schedule event (the task itself is untouched). For blocks that ended up attached to the wrong thing.",
+  "改这条的名字": "Rename this block",
+  "这一条日程事件的名字": "Name for this schedule event",
+  "已改这一条的名字": "Block renamed",
   "更远": "Later",
   "{a} 逾期 / {b} 要做 / {c} 已完成 / {d} 未分配里程碑 / {e} 待排期 / {f} 更远": "{a} overdue / {b} to do / {c} done / {d} no milestone / {e} unscheduled / {f} later",
   "最近 {d}": "nearest {d}",

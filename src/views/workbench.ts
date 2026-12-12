@@ -980,9 +980,8 @@ export class WorkbenchView extends ItemView {
       const a = hhmmToMin(l.st) || DAY_FROM;
       const b = hhmmToMin(l.en) || a + 30;
       if (l.taskFile) {
-        // 挂任务的事件：按文件+标题找回任务；找不到就退化成一条普通记录（不报错、不丢内容）
-        const t = this.store.tasks.find((x) => x.file === l.taskFile && x.title === l.title)
-          ?? this.store.tasks.find((x) => x.file === l.taskFile);
+        // 挂任务的事件：按"文件+标题"找回任务；找不到就退化成一条普通记录（不报错、不丢内容）
+        const t = this.store.taskForEvent(l);
         if (t) {
           const missed = t.done && !!t.doneAt && t.doneAt > l.due;
           tEvents.push({
@@ -2326,8 +2325,7 @@ export class WorkbenchView extends ItemView {
       };
       if (!l.taskFile) { recs.push({ kind: "log", ...base, done: false }); return; }   // 纯记录
       // 挂任务的事件：按"文件 + 标题"找回任务（改过名找不到就退化成一条普通记录，不报错）
-      const t = this.store.tasks.find((x) => x.file === l.taskFile && x.title === l.title)
-        ?? this.store.tasks.find((x) => x.file === l.taskFile);
+      const t = this.store.taskForEvent(l);
       if (!t) { recs.push({ kind: "log", ...base, done: false }); return; }
       const doneDay = t.doneAt || "";
       tEvents.push({

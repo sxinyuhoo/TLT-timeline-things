@@ -901,13 +901,26 @@ export class LogModal extends TltModal {
     // 挂任务的日程事件：标题是"任务名"的镜像，只读（改名去任务详情改，改完事件行会一起同步）；
     // 正文则写入"任务底下这一天的工作记录"，和任务详情里看到的是同一份。
     const taskFile = this.log.taskFile;
-    const task = taskFile
-      ? (this.store.tasks.find((x) => x.file === taskFile && x.title === this.log.title)
-        ?? this.store.tasks.find((x) => x.file === taskFile))
-      : undefined;
+    const task = taskFile ? this.store.taskForEvent(this.log) : undefined;
     let title: HTMLInputElement | null = null;
     if (task) {
-      contentEl.appendChild(el("div", "tlt-log-title-ro", this.log.title));
+      const ro = el("div", "tlt-log-title-ro");
+      ro.appendChild(el("span", "", this.log.title));
+      // 逃生口：这条块的标题是任务名的镜像，但"挂错了任务/被改名波及"时得能单独修这一条
+      const rename = el("button", "tlt-btn tlt-btn-mini", T("改这条的名字…"));
+      rename.title = T("只改这一条日程事件的名字（不会动任务本身）；用在「这条块挂错了」的时候。");
+      rename.onclick = () => {
+        new PromptModal(this.app, T("改这条的名字"), T("这一条日程事件的名字"), (v) => {
+          void (async () => {
+            await this.store.updateLog(this.log, { title: v });
+            this.close();
+            void this.onChange();
+            new Notice(T("已改这一条的名字"));
+          })();
+        }, this.log.title).open();
+      };
+      ro.appendChild(rename);
+      contentEl.appendChild(ro);
       contentEl.appendChild(el("div", "tlt-hint", T("任务名请在任务详情里改，改完这里和日历上的块会一起更新。")));
     } else if (taskFile && !task) {
       contentEl.appendChild(el("div", "tlt-log-title-ro", this.log.title));

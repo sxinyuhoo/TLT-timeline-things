@@ -1567,6 +1567,79 @@ await t("「改日期 / 时间…」：手动把日程挪到别的天与时间�
   delete files["TLT/logs/2026-11.md"]; delete files["TLT/logs/2026-12.md"];
 });
 
+await t("挂错的日程块能在块详情里单独改名（不动任务本身）", async () => {
+  document.body.empty();
+  files["TLT/tasks/块改名.md"] = `# 块改名（测试）\n\n## 一期\n\n`
+    + `- [ ] 交周报 📅 ${D} [scope:: 工作] [created:: ${D}]\n`
+    + `- [ ] 整理台账 📅 ${D} [scope:: 工作] [created:: ${D}]\n`;
+  files["TLT/logs/2026-11.md"] = `# 记录 2026-11\n\n## ${D}\n\n- 09:00–10:00 交周报 [proj:: 块改名] [todo:: TLT/tasks/块改名.md]\n`;
+  await store.load();
+  const log = store.logs.find((l) => l.title === "交周报");
+  assert.ok(log, "夹具事件要在");
+  const modal = new LogModal(app, store, log, () => {});
+  modal.open();
+  await new Promise((r) => window.setTimeout(r, 120));
+  assert.ok(modal.contentEl.querySelector(".tlt-log-title-ro"), "任务事件的标题应是只读展示");
+  const renameBtn = [...modal.contentEl.querySelectorAll("button")].find((b) => (b.textContent || "").includes("改这条的名字"));
+  assert.ok(renameBtn, `要有「改这条的名字…」逃生口：${[...modal.contentEl.querySelectorAll("button")].map((b) => b.textContent).join(" / ")}`);
+  renameBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 100));
+  const prompt = document.querySelector(".tlt-modal[data-x], .modal .tlt-input-title") || [...document.querySelectorAll("input")].find((i) => i.value === "交周报");
+  const input = prompt && prompt.tagName === "INPUT" ? prompt : document.querySelector("input.tlt-input-title");
+  assert.ok(input, "要点出改名输入框");
+  input.value = "整理台账";
+  [...document.querySelectorAll(".tlt-modal, .modal-container")].length; // noop
+  const okBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "确定");
+  assert.ok(okBtn, "提示框要有确定");
+  okBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 200));
+  const text = files["TLT/logs/2026-11.md"];
+  assert.ok(text.includes("09:00–10:00 整理台账"), `这一条的名字要改成整理台账：\n${text}`);
+  assert.ok((files["TLT/tasks/块改名.md"].match(/交周报/g) || []).length === 1, "任务本身的名字不能被改");
+  await store.load();
+  const ev2 = store.logs.find((l) => l.title === "整理台账" && l.file === "TLT/logs/2026-11.md");
+  assert.equal(store.taskForEvent(ev2)?.title, "整理台账", "改完名字后这条块要重新认到整理台账");
+  delete files["TLT/tasks/块改名.md"]; delete files["TLT/logs/2026-11.md"];
+});
+
+await t("任务改名只动自己的日程事件行；同文件其他任务的事件不许被改（2026-12-11 报的 bug）", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  files["TLT/tasks/改名认领.md"] = `# 改名认领（测试）\n\n## 一期\n\n`
+    + `- [ ] 交周报 📅 ${D} [scope:: 工作] [created:: ${D}]\n`
+    + `- [ ] 整理台账 📅 ${D} [scope:: 工作] [created:: ${D}]\n`;
+  files["TLT/logs/2026-11.md"] = `# 记录 2026-11\n\n## ${D}\n\n`
+    + `- 09:00–10:00 交周报 [proj:: 改名认领] [todo:: TLT/tasks/改名认领.md]\n`
+    + `- 10:00–11:00 整理台账 [proj:: 改名认领] [todo:: TLT/tasks/改名认领.md]\n`;
+  await view.store.load();
+  const store = view.store;
+
+  // ① 认领规则：按"文件+标题"；文件里有两条任务时，对不上就只能算普通记录
+  const evA = store.logs.find((l) => l.title === "交周报");
+  const evB = store.logs.find((l) => l.title === "整理台账");
+  assert.equal(store.taskForEvent(evA)?.title, "交周报", "按文件+标题要认到交周报");
+  assert.equal(store.taskForEvent(evB)?.title, "整理台账", "按文件+标题要认到整理台账");
+  const ghost = { ...evA, title: "不存在的任务名" };
+  assert.equal(store.taskForEvent(ghost), undefined, "文件里有两条任务、标题又对不上时不许瞎认（以前会认成第一条）");
+
+  // ② 改名：只改自己那条事件行
+  const tA = store.tasks.find((x) => x.title === "交周报");
+  await store.setTitle(tA, "交周报（改名后）");
+  const text = files["TLT/logs/2026-11.md"];
+  assert.ok(text.includes("交周报（改名后）"), `自己的事件行要跟着改名：\n${text}`);
+  assert.ok(text.includes("整理台账"), `同文件其他任务的事件不许被动：\n${text}`);
+  assert.equal((text.match(/整理台账/g) || []).length, 1, "其他任务的标题不该出现两份");
+
+  // ③ 单任务文件仍然允许兜底（老数据里标题和任务名对不上时还能挂上）
+  files["TLT/tasks/只有一条.md"] = `# 只有一条（测试）\n\n## 一期\n\n- [ ] 唯一的活 📅 ${D} [scope:: 工作] [created:: ${D}]\n`;
+  files["TLT/logs/2026-11.md"] = `# 记录 2026-11\n\n## ${D}\n\n- 10:00–11:00 老名字的块 [todo:: TLT/tasks/只有一条.md]\n`;
+  await store.load();
+  const evSingle = store.logs.find((l) => l.title === "老名字的块");
+  assert.equal(store.taskForEvent(evSingle)?.title, "唯一的活", "文件里只有一条任务时，标题对不上也应该兜底挂上");
+  delete files["TLT/tasks/改名认领.md"]; delete files["TLT/tasks/只有一条.md"]; delete files["TLT/logs/2026-11.md"];
+});
+
 await t("块里面名称优先：矮块收掉时间行；标题可换两行（CSS 断言）", async () => {
   const css = (await import("node:fs")).readFileSync("styles.css", "utf8");
   assert.ok(/\.tlt-blk-t,\s*\.tlt-wbt\s*\{[^}]*white-space:\s*normal/.test(css), "标题要能换行，不能 nowrap 一截了事");

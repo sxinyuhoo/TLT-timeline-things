@@ -2392,3 +2392,8 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
 .tlt-sep { display: flex; align-items: center; gap: 8px; margin: 7px 2px 3px; color: var(--tlt-ink5); font-size: 10px; }
 .tlt-sep::before, .tlt-sep::after { content: ""; height: 1px; background: var(--tlt-line2); flex: 1; }
 
+
+/* 行内小按钮（如"改这条的名字…"）：跟正文一个行高，别抢戏 */
+.tlt-log-title-ro { display: flex; align-items: center; gap: 8px; }
+.tlt-btn-mini { font-size: 9px; padding: 1px 6px; border-radius: 6px; opacity: .75; }
+.tlt-btn-mini:hover { opacity: 1; }
