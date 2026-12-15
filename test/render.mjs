@@ -516,7 +516,7 @@ await t("设置页：无顶级标题、分节顺序、动作按钮", async () =>
     assert.ok(!names.includes(gone), `设置里不该再有「${gone}」：${names.join(" / ")}`);
   }
   const heads = [...el2.querySelectorAll(".setting-item-heading .setting-item-name")].map((e) => e.textContent);
-  assert.deepEqual(heads, ["目录", "日历", "口径", "消息服务", "维护"], `分节：${heads}`);
+  assert.deepEqual(heads, ["目录", "日历", "口径", "消息服务", "MCP 服务", "维护"], `分节：${heads}`);
   // 日历是独立一节：口径（占比周期/饱和度）不能被拿来管日程显示
   assert.ok([...el2.querySelectorAll(".setting-item-description")].some((e) => e.textContent.includes("只影响日历")),
     "日历节要先说明它和统计口径无关");
@@ -1418,8 +1418,8 @@ await t("日历口径在 definitions 里也有一份（1.13+ 的设置页读的�
   const g = defs.find((d) => d.type === "group" && d.heading === "日历");
   assert.ok(g, `definitions 里要有「日历」分节，实际 ${defs.map((d) => d.heading || d.name).join(" / ")}`);
   const keys = defs.map((d) => (d.type === "group" ? d.heading : d.name));
-  assert.deepEqual(keys.filter((k) => ["目录", "日历", "口径", "消息服务", "维护"].includes(k)),
-    ["目录", "日历", "口径", "消息服务", "维护"], `分节顺序：${keys.join(" / ")}`);
+  assert.deepEqual(keys.filter((k) => ["目录", "日历", "口径", "消息服务", "MCP 服务", "维护"].includes(k)),
+    ["目录", "日历", "口径", "消息服务", "MCP 服务", "维护"], `分节顺序：${keys.join(" / ")}`);
   // 控件写入走的就是通用的 setControlValue（bag[key] = value），键在 pick 的联合类型里放开了
   await tab.setControlValue("dayTaskScope", "span");
 });
@@ -3107,9 +3107,9 @@ await t("「我是谁」候选不再卡在旧快照：数据一变就重算；�
 await t("随手记弹窗：加标签只剩「标签库」一条路（自由输入框已去掉，不再顺手写共享标签库）", async () => {
   document.body.empty();
   const keep = { ideas: files["TLT/ideas.md"], tags: files["TLT/tags.md"], task: files["TLT/tasks/示例项目.md"] };
-  files["TLT/ideas.md"] = `# 想法池\n\n- 标签口径的速记 [at:: ${D}]\n`;
+  files["TLT/ideas.md"] = `# 想法池\n\n- 标签口径的速记 [at:: ${D}]\n- 另一条带标签的速记 [at:: ${D}] [tags:: 抽检]\n`;
   files["TLT/tags.md"] = "# 标签\n\n- 论文\n";
-  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 带标签的活 📅 ${D} [tags:: 抽检] [created:: ${D}]\n`;
+  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 带标签的活 📅 ${D} [tags:: 任务侧标签] [created:: ${D}]\n`;
   await store.load();
   const beforeTags = [...store.tags];
   const it = store.ideas.find((x) => x.title.includes("标签口径的速记"));
@@ -3120,12 +3120,54 @@ await t("随手记弹窗：加标签只剩「标签库」一条路（自由输�
 
   assert.ok(!modal.contentEl.querySelector(".tlt-tagin"), "那个自由输入的标签框要去掉（用户 2026-11-30）");
   const libItem = [...modal.contentEl.querySelectorAll(".tlt-taglib-i")].find((x) => (x.textContent || "").includes("抽检"));
-  assert.ok(libItem, `标签库里要有任务用过的标签：${[...modal.contentEl.querySelectorAll(".tlt-taglib-i")].map((x) => x.textContent).join(" / ")}`);
+  assert.ok(libItem, `标签库里要有别的随手记用过的标签：${[...modal.contentEl.querySelectorAll(".tlt-taglib-i")].map((x) => x.textContent).join(" / ")}`);
+  assert.ok(![...modal.contentEl.querySelectorAll(".tlt-taglib-i")].some((x) => (x.textContent || "").includes("任务侧标签")), "任务的标签不许出现在随手记的标签库里");
+  assert.ok(![...modal.contentEl.querySelectorAll(".tlt-taglib-i")].some((x) => (x.textContent || "").includes("论文")), "共享标签库(tags.md)里的标签也不许出现（随手记与任务彼此独立）");
   libItem.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
   await new Promise((r) => window.setTimeout(r, 60));
   assert.ok([...modal.contentEl.querySelectorAll(".tlt-tagchip")].some((c) => (c.textContent || "").includes("抽检")), "点标签库要能加到这条随手记上");
   assert.deepEqual([...store.tags], beforeTags, "只是点选已有标签，不该往共享标签库写东西");
   modal.close();
+
+  files["TLT/ideas.md"] = keep.ideas; files["TLT/tags.md"] = keep.tags; files["TLT/tasks/示例项目.md"] = keep.task;
+});
+
+await t("标签两侧互不影响：随手记建的标签不出现在任务详情，任务标签也不进随手记", async () => {
+  document.body.empty();
+  const keep = { ideas: files["TLT/ideas.md"], tags: files["TLT/tags.md"], task: files["TLT/tasks/示例项目.md"] };
+  files["TLT/ideas.md"] = `# 想法池\n\n- 已经带拓展标签的速记 [at:: ${D}] [tags:: 拓展]\n`;
+  files["TLT/tags.md"] = "# 标签\n\n- 只属于标签库\n";
+  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 任务甲 📅 ${D} [tags:: 任务侧标签] [created:: ${D}]\n`;
+  await store.load();
+
+  // ① 任务详情：候选只有任务用过的标签，随手记的「拓展」和 tags.md 都不许出现
+  const task = store.tasks.find((x) => x.title === "任务甲");
+  const tm = new TaskModal(app, store, task, () => {});
+  tm.open();
+  await new Promise((r) => window.setTimeout(r, 150));
+  const taskChips = [...tm.contentEl.querySelectorAll(".tlt-chip")].map((c) => c.textContent);
+  assert.ok(taskChips.includes("任务侧标签"), `任务自己的标签要在：${taskChips.join(" / ")}`);
+  assert.ok(!taskChips.includes("拓展"), `随手记的标签不许出现在任务详情：${taskChips.join(" / ")}`);
+  assert.ok(!taskChips.includes("只属于标签库"), `共享标签库也不许出现在任务详情：${taskChips.join(" / ")}`);
+  tm.close();
+
+  // ② 随手记里「+ 新建标签」：只打在这条随手记上，不写 tags.md
+  const beforeTagsMd = files["TLT/tags.md"];
+  const it = store.ideas.find((x) => x.title.includes("已经带拓展标签"));
+  const im = new IdeaModal(app, store, it, () => {});
+  im.open();
+  await new Promise((r) => window.setTimeout(r, 150));
+  const plus = im.contentEl.querySelector(".tlt-taglib-i.plus");
+  assert.ok(plus, "标签库末尾要有 + 新建标签");
+  plus.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 100));
+  const input = document.querySelector("input.tlt-input-title");
+  assert.ok(input, "要弹出标签名输入框");
+  input.value = "只在随手记里";
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "确定").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 150));
+  assert.ok([...im.contentEl.querySelectorAll(".tlt-tagchip")].some((c) => (c.textContent || "").includes("只在随手记里")), "新标签要挂到这条随手记上");
+  assert.equal(files["TLT/tags.md"], beforeTagsMd, "不该往共享标签库写东西（任务详情就看不到它了）");
 
   files["TLT/ideas.md"] = keep.ideas; files["TLT/tags.md"] = keep.tags; files["TLT/tasks/示例项目.md"] = keep.task;
 });

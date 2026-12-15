@@ -192,7 +192,10 @@ await t2("设置页（英文）：标题与描述无中文", async () => {
   setLanguage("en");
   englishVault();
   const { app, store } = await makeStore({ mineFeed: "Me" });
-  const plugin = { app, store, settings: store.settings, manifest: { version: "0.7.0" }, vaultName: () => "Test vault", saveSettings: async () => {}, applyTheme: () => {}, seedDemo: async () => {}, publishAll: async () => {}, syncAll: async () => {}, hubState: () => ({ publish: "", sync: "", lastSync: "", lastResult: "", lastError: "" }), versionLine: () => "", alignAndNotify: async () => {} };
+  const plugin = { app, store, settings: store.settings, manifest: { version: "0.7.0" }, vaultName: () => "Test vault", saveSettings: async () => {}, applyTheme: () => {}, seedDemo: async () => {}, publishAll: async () => {}, syncAll: async () => {}, hubState: () => ({ publish: "", sync: "", lastSync: "", lastResult: "", lastError: "" }), versionLine: () => "", alignAndNotify: async () => {},
+    mcpState: () => ({ running: false, url: "", port: 27888, bind: "local", error: "" }),
+    mcpConfigText: () => "claude mcp add --transport http tlt http://127.0.0.1:27888/mcp",
+    mcpApply: async () => "" };
   const tab = new TLTSettingTab(app, plugin);
   tab.containerEl = document.createElement("div");
   document.body.appendChild(tab.containerEl);

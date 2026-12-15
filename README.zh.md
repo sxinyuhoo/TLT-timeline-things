@@ -27,6 +27,7 @@
 | 排序 / Sort / 按时间排 | 项目、里程碑、任务都能换口径：**按名称 / 创建时间 / 截止时间**，再点同一个换方向（正序↑ / 反向↓）；口径跟着库记住 |
 | 周报 / 复盘 / 日志 / Daily note | 每天的记录按 `## 日期` 攒进 `TLT/logs/YYYY-MM.md`，写周报直接抄 |
 | 消息 / 通知 / Inbox / 订阅 | 独立的消息中心：消息源、时间线（卡片/轴/分带/热力）、发布与订阅 |
+| **AI / Agent / MCP** / 让 AI 查任务 / Claude Code / Cursor | 内置**只读 MCP 服务**：把任务按项目、里程碑、日期、人员开放给外面的 agent 查（设置里开关，仅桌面端）——见「AI 与自动化」 |
 
 > 和 `obsidian-tasks`、`dataview`、`kanban`、`calendar` 这类插件**不冲突**：TLT 读的是普通 `- [ ]` 行，不要求也不写 `#task` 标签，可以同一个库里共存。
 
@@ -46,7 +47,7 @@
 | ![月度热力](docs/screenshots/09-messages-heat.png) | 形态之一：**月度热力**（颜色深浅 = 当天条数） |
 | ![概览面板](docs/screenshots/12-panel.png) | **概览面板**（Obsidian 右侧栏）：项目 / 逾期 / 本月到期 / 未指派 / 未排期 的数字 + 完成度 + 紧急 / 饱和人员 / 空闲人员，点数字跳到工作台对应位置 |
 | ![日记块](docs/screenshots/13-daily.png) | **日记块 `tlt-daily`**：把当天的任务渲染进日记正文，勾选写回项目文件 |
-| ![设置页·深色](docs/screenshots/10-settings-dark.png) | **设置页**：通用项在最上，目录 / 口径 / 消息服务 / 维护分节，每项都写清默认值与影响 |
+| ![设置页·深色](docs/screenshots/10-settings-dark.png) | **设置页**：通用项在最上，目录 / 日历 / 口径 / 消息服务 / MCP 服务 / 维护分节，每项都写清默认值与影响 |
 
 ## 安装
 
@@ -62,6 +63,7 @@
 1. **以时间线为主轴**，不是以项目树为主轴。打开就是「今天」：几点做了什么、这天还要做什么、临时插进来什么。项目和里程碑是背后的组织方式，不是入口。
 2. **不另存数据**。任务写回原笔记那一行（`🛫 📅 [wl::] [owner::] [tags::] [st::] [en::]`）——把任务排到某天则是在 `TLT/logs/` 里记一行日程事件，任务行不动，人员写 frontmatter，消息源就是一串列表项。插件卸载了，文件照样能读、能搜、能双链。
 3. **消息中心可以独立使用**。它是单独的页面，只订阅消息、不碰任务，给不用任务管理的同事看通知也成立。
+4. **数据能被 AI 直接读**。内置一个可关的**只读 MCP 服务**（默认关、仅本机、带令牌）：Claude Code / Codex / Hermes 这类 agent 能按项目、里程碑、日期、人员查你的任务——**写操作永远由你在界面上做**。
 
 ## 六个页签
 
@@ -257,11 +259,51 @@ scope: all      # all | work | personal
 - 切完**立即生效**：设置页、工作台、消息中心、所有弹窗、命令面板里的命令名一起换，不用重启。
 - 数据不动：任务标题、项目名、`工作/个人` 这类标签仍按原文写回文件，只有界面文案跟着语言走。
 
+## AI 与自动化
+
+给你身边的 AI 用的入口：不用复制粘贴，让 agent 直接读这个库里的任务数据。**只读**——AI 看得到、改不了；所有改动仍然由你在界面上做。仅桌面端。
+
+### MCP 服务（只读）
+
+想让 Claude Code / Codex / Hermes 这类 agent 直接查任务（按**项目、里程碑、日期、人员**筛），在设置里开一个内置的 **MCP 服务**（Model Context Protocol，Streamable HTTP）。
+
+设置 → MCP 服务：
+
+- **开关**（默认关，**仅桌面端**）：打开即起服务，关掉即停。
+- **端口**（默认 27888）与**绑定范围**：默认只绑本机；要让内网其他机器也能连就选「局域网」（把接入配置里的 127.0.0.1 换成这台机器的局域网 IP）。改完点「应用」生效。
+- **访问令牌**：连接要带的 Bearer 令牌，可复制、可重置。
+- **复制接入配置**：一键拿到下面两种接法。
+
+```bash
+# Claude Code / Codex
+claude mcp add --transport http tlt http://127.0.0.1:27888/mcp --header "Authorization: Bearer <令牌>"
+```
+
+```json
+// 通用 JSON（Claude Desktop / Cursor 等）
+{ "mcpServers": { "tlt": { "type": "streamable-http", "url": "http://127.0.0.1:27888/mcp",
+  "headers": { "Authorization": "Bearer <令牌>" } } } }
+```
+
+给 agent 的六个工具：
+
+| 工具 | 干什么 |
+| --- | --- |
+| `tlt_overview` | 总览：项目 / 里程碑 / 任务 / 人员数量；今天到期、逾期，以及明天三个计数（截止 `dueTomorrow` / 开工 `startingTomorrow` / 排期 `scheduledTomorrow`） |
+| `tlt_projects` | 项目清单（描述、里程碑数、未完成 / 逾期数） |
+| `tlt_milestones` | 里程碑清单（可按项目筛；状态、任务数、最早 / 最晚截止） |
+| `tlt_tasks` | **核心查询**：`project` / `milestone` / `owner` / `scope` / `status`（逾期·进行中·未开始·待排期·已完成）/ `dueFrom` / `dueTo`（按**截止日** 📅）/ `scheduledFrom` / `scheduledTo`（按**排期日** `[plan::]`）/ `onDate`（**那天要做什么**：排期或截止那天、已逾期、或那天处于开展中）/ `text`，默认只列未完成 |
+| `tlt_task` | 单条详情：备注、子项、它的日程记录 |
+| `tlt_people` | 人员与在手量（条数 / 人天 / 逾期） |
+
+服务只在 Obsidian 开着、插件启用时可用；只绑回环、校验令牌与来源，**没有任何写操作**；数据不出库——agent 拿到的就是你在库里看到的。
+
 ## 隐私与网络
 
 - 只在**你自己配置了消息服务**时才发请求，地址由你填；不配置就完全离线。
 - 没有遥测、没有统计、不上传内容。
 - 服务地址与发布 ID 存在插件自己的 `data.json` 里。
+- MCP 服务默认关闭；开了也只绑本机回环（或你选的局域网），每次连接都要带令牌。
 
 ## 已知边界
 
@@ -289,7 +331,7 @@ npm run preview    # 导出各视图静态 HTML，用于看样式
 
 ## 关键词
 
-任务管理 · 任务清单 · 待办 · 时间线 · 时间轴 · 日程 · 日程安排 · 日历 · 项目 · 项目管理 · 里程碑 · 甘特 · 看板 · 工时 · 工作量 · 饱和度 · 人员排期 · 随手记 · 想法池 · 每日记录 · 周报 · 消息中心 · 通知 · 订阅 · 发布 · 纯 Markdown · 本地优先
+任务管理 · 任务清单 · 待办 · 时间线 · 时间轴 · 日程 · 日程安排 · 日历 · 项目 · 项目管理 · 里程碑 · 甘特 · 看板 · 工时 · 工作量 · 饱和度 · 人员排期 · 随手记 · 想法池 · 每日记录 · 周报 · 消息中心 · 通知 · 订阅 · 发布 · 纯 Markdown · 本地优先 · MCP · AI · 智能体 · Claude Code · Cursor
 
 tasks · todo · to-do · task manager · task list · checklist · timeline · time line · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · inbox · messages · notifications · feeds · rss · plain markdown · local-first · offline
 

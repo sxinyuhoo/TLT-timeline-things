@@ -11,6 +11,9 @@ export class TFolder { path = ""; constructor(p = "") { this.path = p; } }
 
 export function getLanguage(): string { return "zh"; }
 
+/** 测试一律当桌面端跑（MCP 服务要靠它判断能不能起本地服务） */
+export const Platform = { isDesktop: true, isMobile: false };
+
 export function normalizePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\/|\/$/g, "");
 }
@@ -160,8 +163,26 @@ class ToggleComponent {
     parent.appendChild(this.toggleEl);
   }
   setValue(v: boolean) { this.toggleEl.checked = v; return this; }
+  setDisabled(v: boolean) { this.toggleEl.disabled = v; return this; }
   onChange(cb: (v: boolean) => unknown) {
     this.toggleEl.addEventListener("change", () => cb(this.toggleEl.checked));
+    return this;
+  }
+}
+
+/** 图标按钮（设置页里的复制 / 重置那类） */
+class ExtraButtonComponent {
+  extraSettingsEl: HTMLButtonElement;
+  icon = "";
+  constructor(parent: HTMLElement) {
+    this.extraSettingsEl = document.createElement("button");
+    parent.appendChild(this.extraSettingsEl);
+  }
+  setIcon(icon: string) { this.icon = icon; this.extraSettingsEl.setAttribute("aria-label", icon); return this; }
+  setTooltip(t: string) { this.extraSettingsEl.title = t; return this; }
+  setDisabled() { return this; }
+  onClick(cb: () => unknown) {
+    this.extraSettingsEl.addEventListener("click", () => { void cb(); });
     return this;
   }
 }
@@ -217,6 +238,11 @@ export class Setting {
   }
   addToggle(cb: (c: ToggleComponent) => unknown) {
     const c = new ToggleComponent(this.controlEl);
+    cb(c);
+    return this;
+  }
+  addExtraButton(cb: (c: ExtraButtonComponent) => unknown) {
+    const c = new ExtraButtonComponent(this.controlEl);
     cb(c);
     return this;
   }

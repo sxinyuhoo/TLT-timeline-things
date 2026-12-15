@@ -53,6 +53,11 @@ export interface TLTSettings {
   taskGroupsOpen?: string[];
   /** 「任务」页签右上角的数量角标（"今天到期 + 逾期"的未完成条数）。默认开。 */
   taskBadge?: boolean;
+  /** MCP 服务（只读，仅桌面端）：给别的 agent 查任务用。默认关。 */
+  mcpEnabled?: boolean;
+  mcpPort?: number;
+  mcpToken?: string;
+  mcpBind?: "local" | "lan";
   railCollapsed?: boolean;
   /** 排序口径（老版本共用一份，现在只用于迁移） */
   sortBy?: "name" | "created" | "due";
@@ -101,6 +106,10 @@ export const DEFAULT_SETTINGS: TLTSettings = {
   railCollapsed: false,
   taskGroupsOpen: [],
   taskBadge: true,
+  mcpEnabled: false,
+  mcpPort: 27888,
+  mcpToken: "",
+  mcpBind: "local",
   sortBy: "name",
   sortDir: 1,
   weekStart: 1,

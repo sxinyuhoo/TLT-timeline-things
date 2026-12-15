@@ -1,5 +1,5 @@
 import {
-  App, Plugin, PluginSettingTab, Setting, WorkspaceLeaf, Notice, normalizePath, requestUrl,
+  App, Plugin, PluginSettingTab, Setting, WorkspaceLeaf, Notice, normalizePath, requestUrl, Platform,
   type SettingDefinition, type SettingDefinitionItem,
 } from "obsidian";
 import { Store, TLTSettings, DEFAULT_SETTINGS, pathsFromRoot, PATH_KEYS } from "./store";
@@ -15,6 +15,7 @@ import {
 } from "./actions";
 import { todayISO, asText, type Period } from "./data";
 import { t, t as T, setLanguage, LANGUAGE_LABELS, type Language } from "./i18n";
+import { TLTMCPServer, newMcpToken } from "./mcp";
 import { attachFolderSuggest } from "./views/folder-suggest";
 import { registerDailyBlocks, renderDaily } from "./views/daily";
 
@@ -357,6 +358,7 @@ export class TLTPlugin extends Plugin {
     this.addSettingTab(this.settingTab);
     this.refreshSettingOptions();
     window.setTimeout(() => this.refreshSettingOptions(), 1500);
+    if (this.settings.mcpEnabled) void this.mcpApply(true);      // 开着的话，插件加载时就把服务带起来
 
     let timer: number | null = null;
     const reload = () => {
@@ -408,7 +410,10 @@ export class TLTPlugin extends Plugin {
     }
   }
 
-  onunload() { document.body.removeClass("tlt-light"); document.body.removeClass("tlt-dark"); }
+  onunload() {
+    document.body.removeClass("tlt-light"); document.body.removeClass("tlt-dark");
+    void this.mcp?.stop();                       // 插件卸载 / 关库时把 MCP 服务收掉
+  }
 
   /* ---------- 配置 ---------- */
 
@@ -444,6 +449,78 @@ export class TLTPlugin extends Plugin {
   async saveUiState() {
     await this.saveData(this.settings);
     this.store.settings = this.settings;
+  }
+
+  /* ================= MCP 服务（只读，仅桌面端） ================= */
+
+  /** 当前跑着的 MCP 服务实例（没开就是 null） */
+  mcp: TLTMCPServer | null = null;
+  private mcpLastErr = "";
+
+  /** 设置页要的状态：跑没跑、地址、端口、绑定范围、最近一次错误 */
+  mcpState(): { running: boolean; url: string; port: number; bind: "local" | "lan"; error: string } {
+    if (this.mcp) return this.mcp.state;
+    return {
+      running: false, url: "",
+      port: Number(this.settings.mcpPort) || 27888,
+      bind: this.settings.mcpBind === "lan" ? "lan" : "local",
+      error: this.mcpLastErr,
+    };
+  }
+
+  /** mcpApply 的串行队列：起停是"停旧→起新"，两个并发调用会各自停掉对方刚起的服务、把状态清空（真实踩过） */
+  private mcpQueue: Promise<string> = Promise.resolve("");
+
+  /**
+   * 按设置起停 MCP 服务。silent=false 时出错弹 Notice（设置页里点「应用」用）。
+   * 总开关是立即生效的；端口 / 绑定范围改了要再点「应用」。并发调用会自动排队。
+   */
+  async mcpApply(silent = true): Promise<string> {
+    const run = () => this.mcpApplyNow(silent);
+    const p = this.mcpQueue.then(run, run);
+    this.mcpQueue = p.then(() => "", () => "");
+    return p;
+  }
+
+  private async mcpApplyNow(silent: boolean): Promise<string> {
+    try { await this.mcp?.stop(); } catch { /* 已经停了 */ }
+    this.mcp = null;
+    this.mcpLastErr = "";
+    if (!this.settings.mcpEnabled) return "";
+    if (!Platform.isDesktop) {
+      this.mcpLastErr = T("当前环境跑不了本地服务（MCP 仅桌面端可用）");
+      if (!silent) new Notice(this.mcpLastErr);
+      return this.mcpLastErr;
+    }
+    if (!this.settings.mcpToken) {
+      this.settings.mcpToken = newMcpToken();
+      await this.saveSettings();
+    }
+    const srv = new TLTMCPServer(this);
+    this.mcp = srv;
+    const port = Number(this.settings.mcpPort) || 27888;
+    const bind = this.settings.mcpBind === "lan" ? "lan" : "local";
+    const err = await srv.start(port, bind, this.settings.mcpToken || "");
+    if (err) {
+      this.mcp = null; this.mcpLastErr = err;
+      if (!silent) new Notice(err);
+      return err;
+    }
+    if (!silent) new Notice(T("MCP 服务已启动：{u}", { u: srv.state.url }));
+    return "";
+  }
+
+  /** 接入片段：Claude Code 一行命令 + 通用 JSON（给 MCP 客户端直接抄） */
+  mcpConfigText(): string {
+    const port = this.mcp?.state.port || Number(this.settings.mcpPort) || 27888;
+    const url = `http://127.0.0.1:${port}/mcp`;
+    const tok = this.settings.mcpToken || T("<先打开开关，令牌会自动生成>");
+    const head = `# Claude Code / Codex\nclaude mcp add --transport http tlt ${url} --header "Authorization: Bearer ${tok}"`;
+    const json = `\n\n# 通用 JSON（Claude Desktop / Cursor 等）\n{\n  "mcpServers": {\n    "tlt": {\n      "type": "streamable-http",\n      "url": "${url}",\n      "headers": { "Authorization": "Bearer ${tok}" }\n    }\n  }\n}`;
+    const lan = this.settings.mcpBind === "lan"
+      ? `\n\n# 局域网模式：把上面的 127.0.0.1 换成这台机器的局域网 IP（别的机器才连得上）`
+      : "";
+    return head + json + lan;
   }
 
   /**
@@ -930,7 +1007,7 @@ export class TLTSettingTab extends PluginSettingTab {
       },
     });
     const pick = (
-      key: "defaultPeriod" | "autoSyncMin" | "autoPushMin" | "theme" | "language" | "dayTaskScope" | "recentDays" | "whoAmI",
+      key: "defaultPeriod" | "autoSyncMin" | "autoPushMin" | "theme" | "language" | "dayTaskScope" | "recentDays" | "whoAmI" | "mcpBind",
       name: string, desc: string, options: Record<string, string>,
     ): SettingDefinition => ({ name: t(name), desc: t(desc), control: { type: "dropdown", key, options } });
     const every = { "0": t("关闭"), "5": t("5 分钟"), "15": t("15 分钟"), "30": t("30 分钟"), "60": t("1 小时") };
@@ -989,6 +1066,31 @@ export class TLTSettingTab extends PluginSettingTab {
         ],
       },
       {
+        type: "group", heading: t("MCP 服务"),
+        items: [
+          { name: t("MCP 服务（只读）"),
+            desc: t("打开后 Obsidian 会在本机开一个只读的 MCP 服务（Streamable HTTP），供其他 agent（Claude Code / Codex / Hermes 等）按项目、里程碑、日期、人员查询任务；只能读，不能写。仅桌面端可用；默认关闭。"),
+            control: { type: "toggle", key: "mcpEnabled", defaultValue: false, disabled: () => !Platform.isDesktop } },
+          { name: t("端口"),
+            desc: t("默认 27888。改完点下面的「应用」才生效。"),
+            control: { type: "number", key: "mcpPort", min: 1024, max: 65535, step: 1, placeholder: "27888" } },
+          pick("mcpBind", T("绑定范围"),
+            T("仅本机＝只有这台电脑上的 agent 能连（推荐）；局域网＝内网其他机器也能连，记得把接入配置里的 127.0.0.1 换成这台机器的局域网 IP。改完点「应用」。"),
+            { local: t("仅本机（推荐）"), lan: t("局域网") }),
+          { name: t("访问令牌"),
+            desc: t("连接要带的 Bearer 令牌。点「重置」会换一把新的。"),
+            render: (setting) => this.mcpTokenRow(setting) },
+          { name: t("服务状态"),
+            render: (setting) => this.mcpStatusRow(setting) },
+          { name: t("复制接入配置"),
+            desc: t("把 Claude Code 和通用 JSON 的接入片段复制到剪贴板。"),
+            action: () => { this.copyText(this.plugin.mcpConfigText()); } },
+          { name: t("应用（起停服务）"),
+            desc: t("端口 / 绑定范围改完点这里；总开关是立即生效的。"),
+            action: () => { void this.plugin.mcpApply(false).then(() => { this.rerender(); }); } },
+        ],
+      },
+      {
         type: "group", heading: t("维护"),
         items: [
           { name: t("推送到发布服务"), desc: t("立刻把所有「我发布的源」推一遍。"), action: () => { void this.plugin.publishAll(); } },
@@ -1010,6 +1112,54 @@ export class TLTSettingTab extends PluginSettingTab {
       try { up.call(this); return; } catch { /* 框架不给面子就退回命令式 */ }
     }
     this.renderSettings();
+  }
+
+  /** 令牌行：只读输入框 + 复制 + 重置（声明式 render 和命令式两套共用） */
+  mcpTokenRow(setting: Setting) {
+    const p = this.plugin;
+    setting.addText((tc) => {
+      tc.setValue(p.settings.mcpToken || t("（还没生成，打开开关就自动生成）"));
+      tc.inputEl.readOnly = true;
+      tc.inputEl.addClass("tlt-mcp-token");
+    });
+    setting.addExtraButton((b) => b
+      .setIcon("copy")
+      .setTooltip(t("复制令牌"))
+      .onClick(() => { this.copyText(p.settings.mcpToken || ""); }));
+    setting.addExtraButton((b) => b
+      .setIcon("rotate-ccw")
+      .setTooltip(t("重置令牌"))
+      .onClick(() => { void (async () => {
+        p.settings.mcpToken = newMcpToken();
+        await p.saveSettings();
+        await p.mcpApply(true);                       // 换了令牌就按新令牌重启
+        this.rerender();
+        new Notice(t("令牌已重置"));
+      })(); }));
+  }
+
+  /** 状态行：跑没跑、地址、以及"改了还没应用"的提示 */
+  mcpStatusRow(setting: Setting) {
+    const p = this.plugin;
+    const st = p.mcpState();
+    const cfgPort = Number(p.settings.mcpPort) || 27888;
+    const cfgBind = p.settings.mcpBind ?? "local";
+    let line: string;
+    if (!Platform.isDesktop) line = t("仅桌面端可用（手机端跑不了本地服务）。");
+    else if (!p.settings.mcpEnabled) line = t("已停止。");
+    else if (st.running) {
+      line = t("运行中：{u}", { u: st.url });
+      if (st.port !== cfgPort || st.bind !== cfgBind) line += " " + t("（设置里改过的端口 / 绑定还没应用）");
+    } else line = t("没起来：{e}", { e: st.error || t("未知错误") });
+    setting.setDesc(line);
+  }
+
+  /** 复制到剪贴板（给"复制令牌 / 复制接入配置"用） */
+  copyText(text: string) {
+    if (!text) { new Notice(t("没有可复制的内容")); return; }
+    const cb = (navigator as unknown as { clipboard?: { writeText?: (t: string) => Promise<void> } }).clipboard;
+    if (!cb || typeof cb.writeText !== "function") { new Notice(t("复制不了，手动选中复制吧")); return; }
+    void cb.writeText(text).then(() => new Notice(t("已复制到剪贴板"))).catch(() => new Notice(t("复制不了，手动选中复制吧")));
   }
 
   /** 版本行：确认「实际加载的是哪个版本」时最有用 */
@@ -1046,6 +1196,9 @@ export class TLTSettingTab extends PluginSettingTab {
       return typeof n === "number" ? String(n) : "7";
     }
     if (key === "taskBadge") return bag.taskBadge !== false;      // 没写过的老库也算"开着"
+    if (key === "mcpEnabled") return bag.mcpEnabled === true;     // MCP 服务默认关
+    if (key === "mcpPort") return typeof bag.mcpPort === "number" ? bag.mcpPort : 27888;
+    if (key === "mcpBind") return bag.mcpBind === "lan" ? "lan" : "local";
     return bag[key];
   }
 
@@ -1053,9 +1206,22 @@ export class TLTSettingTab extends PluginSettingTab {
     const bag = this.plugin.settings as unknown as Record<string, unknown>;
     bag[key] = key === "recentDays" ? Number(value) || 0
       : key === "taskBadge" ? value !== false
+      : key === "mcpEnabled" ? value === true
+      : key === "mcpPort" ? Math.min(65535, Math.max(1024, Math.floor(Number(value) || 27888)))
+      : key === "mcpBind" ? (value === "lan" ? "lan" : "local")
       : value;                                                          // 下拉给的是字符串，这里收成数字/布尔
     await this.plugin.saveSettings();
     if (key === "taskBadge") { void this.plugin.refreshAll(); }         // 角标立刻跟着开关走
+    if (key === "mcpEnabled") {                                         // 总开关立即起停
+      // 声明式框架不给控件做 disabled（读过 asar 实现），手机端只能在这里挡：
+      // 光开开关也起不来，不如把值挡回去、也不落盘
+      if (!Platform.isDesktop && bag.mcpEnabled === true) {
+        bag.mcpEnabled = false;
+        await this.plugin.saveSettings();
+        new Notice(T("当前环境跑不了本地服务（MCP 仅桌面端可用）"));
+      }
+      void this.plugin.mcpApply(true).then(() => this.rerender());
+    }
     if (key === "theme") this.plugin.applyTheme();
     if (key === "language") { setLanguage(asText(value)); this.plugin.relabel(); }
     if (key === "autoSyncMin" || key === "autoPushMin") this.plugin.setupTimers();
@@ -1275,6 +1441,44 @@ export class TLTSettingTab extends PluginSettingTab {
     });
 
     /* ---------- 维护 ---------- */
+    new Setting(containerEl).setName(t("MCP 服务")).setHeading();
+    new Setting(containerEl)
+      .setName(t("MCP 服务（只读）"))
+      .setDesc(t("打开后 Obsidian 会在本机开一个只读的 MCP 服务（Streamable HTTP），供其他 agent（Claude Code / Codex / Hermes 等）按项目、里程碑、日期、人员查询任务；只能读，不能写。仅桌面端可用；默认关闭。"))
+      .addToggle((tg) => tg
+        .setValue(!!p.settings.mcpEnabled)
+        .setDisabled(!Platform.isDesktop)
+        .onChange((v) => { p.settings.mcpEnabled = v; void p.saveSettings(); void p.mcpApply(true).then(() => this.rerender()); }));
+    new Setting(containerEl)
+      .setName(t("端口"))
+      .setDesc(t("默认 27888。改完点下面的「应用」才生效。"))
+      .addText((tc) => tc
+        .setPlaceholder("27888")
+        .setValue(String(p.settings.mcpPort ?? 27888))
+        .onChange((v) => { const n = Number(v); if (Number.isFinite(n) && n >= 1024 && n <= 65535) { p.settings.mcpPort = Math.floor(n); void p.saveSettings(); } }));
+    new Setting(containerEl)
+      .setName(t("绑定范围"))
+      .setDesc(t("仅本机＝只有这台电脑上的 agent 能连（推荐）；局域网＝内网其他机器也能连，记得把接入配置里的 127.0.0.1 换成这台机器的局域网 IP。改完点「应用」。"))
+      .addDropdown((dd) => dd
+        .addOption("local", t("仅本机（推荐）"))
+        .addOption("lan", t("局域网"))
+        .setValue(p.settings.mcpBind ?? "local")
+        .onChange((v) => { p.settings.mcpBind = v === "lan" ? "lan" : "local"; void p.saveSettings(); }));
+    const mcpTokenSetting = new Setting(containerEl)
+      .setName(t("访问令牌"))
+      .setDesc(t("连接要带的 Bearer 令牌。点「重置」会换一把新的。"));
+    this.mcpTokenRow(mcpTokenSetting);
+    const mcpStatusSetting = new Setting(containerEl).setName(t("服务状态"));
+    this.mcpStatusRow(mcpStatusSetting);
+    new Setting(containerEl)
+      .setName(t("复制接入配置"))
+      .setDesc(t("把 Claude Code 和通用 JSON 的接入片段复制到剪贴板。"))
+      .addButton((b) => b.setButtonText(t("复制")).onClick(() => { this.copyText(p.mcpConfigText()); }));
+    new Setting(containerEl)
+      .setName(t("应用（起停服务）"))
+      .setDesc(t("端口 / 绑定范围改完点这里；总开关是立即生效的。"))
+      .addButton((b) => b.setButtonText(t("应用")).setCta().onClick(() => { void p.mcpApply(false).then(() => { this.rerender(); }); }));
+
     new Setting(containerEl).setName(t("维护")).setHeading();
     new Setting(containerEl)
       .setName(t("生成示例数据"))

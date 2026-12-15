@@ -2180,7 +2180,8 @@ export class WorkbenchView extends ItemView {
     prev.dataset.ideaprev = "1";
     p.appendChild(prev);
 
-    const allTags = Array.from(new Set([...this.store.tags, ...this.store.ideas.flatMap((i) => ideaFilterTags(i))]));
+    // 筛选行只列随手记自己的标签（任务的标签/共享标签库不掺进来）
+    const allTags = Array.from(new Set(this.store.ideas.flatMap((i) => ideaFilterTags(i))));
     const shown = this.store.ideas
       .filter((i) => !this.q || i.title.includes(this.q) || (i.body || "").includes(this.q))
       .filter((i) => !this.ideaTags.size || ideaFilterTags(i).some((t) => this.ideaTags.has(t)));

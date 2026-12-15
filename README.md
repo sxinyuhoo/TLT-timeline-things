@@ -27,6 +27,7 @@ People find this plugin by many names — **tasks, timeline, schedule, task mana
 | Sort / Order by date | Projects, milestones and tasks all sort by **name / created / due** — pick the same one again to flip direction (↑ / ↓); the choice is remembered per vault |
 | Daily note / Log / Weekly review | Entries are filed under `## date` into `TLT/logs/YYYY-MM.md` — copy from it when writing your weekly report |
 | Messages / Notifications / Inbox / Feeds | A separate message center: feeds, timeline (cards / axis / lanes / heatmap), publish and subscribe |
+| **AI / Agent / MCP** / let AI read my tasks / Claude Code / Cursor | A built-in **read-only MCP server**: outside agents can query tasks by project, milestone, date and person (a switch in Settings; desktop only) — see “AI and automation” |
 
 > **It coexists** with `obsidian-tasks`, `dataview`, `kanban`, `calendar` and friends: TLT reads plain `- [ ]` lines and never requires or writes a `#task` tag.
 
@@ -44,7 +45,7 @@ People find this plugin by many names — **tasks, timeline, schedule, task mana
 | ![Zoomable timeline](docs/screenshots/07-messages-axis.png) | Layout: **zoomable timeline** (wheel to zoom, drag to pan) |
 | ![Source lanes](docs/screenshots/08-messages-bands.png) | Layout: **source lanes** (one lane per feed) |
 | ![Month heatmap](docs/screenshots/09-messages-heat.png) | Layout: **month heatmap** (darker = more messages that day) |
-| ![Settings](docs/screenshots/10-settings-dark.png) | **Settings**: general options on top, then folders / period / message service / maintenance |
+| ![Settings](docs/screenshots/10-settings-dark.png) | **Settings**: general options on top, then folders / calendar / period / message service / MCP server / maintenance |
 
 ## Install
 
@@ -58,6 +59,7 @@ Folders are created on demand. To see it populated first: **Settings → TLT →
 1. **Timeline first, project tree second.** You open onto today: what happened hour by hour, what is still due, what got inserted. Projects and milestones organise things behind the scenes.
 2. **No side database.** Tasks are written back into the original note line (`🛫 📅 [wl::] [owner::] [tags::] [st::] [en::]`) — and scheduling a task onto a day writes a plain line into `TLT/logs/` instead of touching the task line, people live in frontmatter, a feed is just a list. Remove the plugin and the files still read, search and link.
 3. **The message center stands alone.** It is a separate view that only deals with messages, so colleagues who do not use the task side can still subscribe to notices.
+4. **Your data is readable by AI.** A built-in **read-only MCP server** (off by default, loopback, token-guarded) lets Claude Code / Codex / Hermes query tasks by project, milestone, date and person — every change still goes through you, in the UI.
 
 ## Six tabs
 
@@ -251,11 +253,51 @@ Settings → “Interface language”: Auto (follow Obsidian) / 中文 / English
 - Applies **immediately**: the settings tab, workbench, message center, every modal and the command-palette names all switch together — no reload.
 - Your data stays as-is: task titles, project names and `工作/个人` tags are written back unchanged; only UI text follows the language.
 
+## AI and automation
+
+Hooks for the AI around you: no copy-paste, let an agent read the tasks in this vault directly. **Read-only** — the agent can look, never touch; every change still goes through you, in the UI. Desktop only.
+
+### MCP server (read-only)
+
+Want Claude Code / Codex / Hermes to query your tasks directly — filtered by **project, milestone, date, person**? Turn on the built-in **MCP server** (Model Context Protocol, Streamable HTTP) in Settings.
+
+Settings → MCP server:
+
+- **Switch** (off by default, **desktop only**): flips the server on and off.
+- **Port** (default 27888) and **bind scope**: loopback only by default; pick “LAN” if agents on other machines should connect (replace 127.0.0.1 with this computer's LAN IP). Press “Apply” after changing.
+- **Access token**: the Bearer token to connect with — copyable, resettable.
+- **Copy connection snippet**: grab either form below.
+
+```bash
+# Claude Code / Codex
+claude mcp add --transport http tlt http://127.0.0.1:27888/mcp --header "Authorization: Bearer <token>"
+```
+
+```json
+// Generic JSON (Claude Desktop / Cursor, etc.)
+{ "mcpServers": { "tlt": { "type": "streamable-http", "url": "http://127.0.0.1:27888/mcp",
+  "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+Six tools for your agent:
+
+| Tool | What it does |
+| --- | --- |
+| `tlt_overview` | Counts: projects / milestones / tasks / people; due-today, overdue, plus tomorrow's due / starting / scheduled |
+| `tlt_projects` | Project list (description, milestone count, open / overdue) |
+| `tlt_milestones` | Milestones (filter by project; state, task counts, earliest / latest due) |
+| `tlt_tasks` | **The main query**: `project` / `milestone` / `owner` / `scope` / `status` / `dueFrom` / `dueTo` (by **due date** 📅) / `scheduledFrom` / `scheduledTo` (by **scheduled date** `[plan::]`) / `onDate` (**what's on your plate that day**: scheduled or due then, overdue, or in progress) / `text` — open tasks only by default |
+| `tlt_task` | One task in full: notes, sub-items, scheduled events |
+| `tlt_people` | People and their load (tasks / person-days / overdue) |
+
+It only runs while Obsidian is open with the plugin enabled; loopback-bound, token- and origin-checked, **no write operations**; nothing leaves your vault — the agent sees what you see.
+
 ## Privacy and network
 
 - Requests only happen when **you** configure a message service; without one the plugin is fully offline.
 - No telemetry, no analytics, no content upload.
 - Service URLs and publish IDs live in the plugin's own `data.json`.
+- The MCP server is off by default; when on it binds loopback (or the LAN, if you choose) and every connection needs the token.
 
 ## Known limits
 
@@ -282,7 +324,7 @@ See [ROADMAP.md](ROADMAP.md). Next up: **calendar interoperability** (import fro
 
 ## Keywords
 
-tasks · todo · to-do · task manager · task list · checklist · timeline · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · inbox · messages · notifications · feeds · plain markdown · local-first · offline
+tasks · todo · to-do · task manager · task list · checklist · timeline · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · inbox · messages · notifications · feeds · plain markdown · local-first · offline · MCP · AI · agent · Claude Code · Cursor
 
 任务管理 · 待办 · 时间线 · 日程 · 日历 · 项目管理 · 里程碑 · 甘特 · 看板 · 工作量 · 人员排期 · 随手记 · 周报 · 消息中心 · 订阅
 

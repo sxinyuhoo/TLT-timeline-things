@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.10.5
+
+**内置一个只读的 MCP 服务：让 Claude Code / Codex / Hermes 这类 agent 直接查任务（按项目、里程碑、日期、人员）；顺手把「任务」与「随手记」的标签彻底分开**
+
+- **MCP 服务**（设置 → MCP 服务，**默认关、仅桌面端**）：开关 / 端口（默认 27888，点「应用」生效）/ 绑定范围（仅本机 · 局域网）/ 访问令牌（可复制、可重置）/ 状态行 /「复制接入配置」一键拿到 Claude Code 命令与通用 JSON。**只读，没有任何写操作**；只绑回环、校验令牌与来源（外站 Origin 一律拒绝），协议走 Streamable HTTP。
+- **六个工具**：`tlt_overview`（总览，含今天到期 / 逾期 / 明天的截止·开工·排期三个计数）、`tlt_projects`、`tlt_milestones`、`tlt_tasks`（`project` / `milestone` / `owner` / `scope` / `status` / `dueFrom` / `dueTo` / `scheduledFrom` / `scheduledTo` / `onDate` / `text`，默认只列未完成）、`tlt_task`（备注、子项、它的日程记录）、`tlt_people`（在手量）。
+- **三个日期按各自口径筛**（别混）：`dueFrom`/`dueTo` 按**截止**（📅）；`scheduledFrom`/`scheduledTo` 按**排期**（`[plan::]`，日历上真正排进时间表的计划块）；`onDate` 直接回答「**那天要做什么**」——排期或截止正好那天、已逾期、或那天处于开展中，只列未完成。
+- **任务与随手记的标签彻底分开**（用户 2026-12-12 报「随手记建的标签跑到任务详情里」）：任务详情的候选只取**任务自己**用过的标签；随手记只列**随手记自己**的标签，弹窗里「+ 新建标签」只打在当前这一条上、不再写共享标签库；筛选行也不再混入任务的标签。
+- **并发起服不再互相打架**：起停服务改成串行队列——`onload` 自动起服务 + 立刻点「应用」，或快速连点开关，都不会再互相把状态清空。
+
+**测试**：CSS 结构检查（20）+ 十套（run 214 / render 214 / **MCP 29** / feed 11 / commands 35 / daily 22 / i18n 7 / rss 3 / py 8 / hub 8）全过；官方审核口径 lint **0 error**；真库活检查两库通过（Ideaverse 339 任务 / NewBrain 389 任务）；另外用**官方 MCP SDK 当真实客户端**实连（initialize → tools/list → tools/call）通过。
+
 ## 0.10.4
 
 **改任务名不再连累别人的日程块；挂错的块能单独改名了**

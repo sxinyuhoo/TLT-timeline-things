@@ -243,8 +243,11 @@ function scopeRow(parent: HTMLElement, draft: { scope: "工作" | "个人" }) {
 function tagPicker(store: Store, parent: HTMLElement, draft: { tags: string[] }) {
   const tagRow = row(parent, T("标签"));
   const tagWrap = el("div", "tlt-quick");
+  // 标签候选只来自**任务自己用过的标签**（+ 当前草稿里的）。
+  // 不再读共享标签库 TLT/tags.md：那是随手记那边的世界，混进来就会出现
+  // "随手记建了个标签，任务详情里也冒出来"（用户 2026-12-12 报）
   const known = Array.from(new Set(store.tasks.flatMap((x) => x.tags || [])));
-  const all = Array.from(new Set([...store.tags, ...known, ...draft.tags]))
+  const all = Array.from(new Set([...known, ...draft.tags]))
     .filter((x) => x !== "工作" && x !== "个人");        // 这两个是归属，不是标签
   const paint = () => {
     tagWrap.empty();
@@ -1780,10 +1783,9 @@ export class IdeaModal extends TltModal {
     // 标签库：点一下加进上面，✎ 改/删，末尾 + 新建
     contentEl.appendChild(el("div", "tlt-field-label", T("标签库（点一下加入，✎ 修改）")));
     const lib = el("div", "tlt-taglib");
+    // 只列**随手记自己**用过的标签：任务的标签、共享标签库（tags.md）都不掺进来
     const libTags = () => Array.from(new Set([
-      ...this.store.tags,
       ...this.store.ideas.flatMap((i) => ideaFilterTags(i)),
-      ...this.store.tasks.flatMap((t) => t.tags || []),
     ])).filter((t) => !tags.includes(t));
     const paintLib = () => {
       lib.empty();
@@ -1807,12 +1809,13 @@ export class IdeaModal extends TltModal {
       });
       const plus = el("span", "tlt-taglib-i plus");
       svgIcon(plus, "plus", 12);
+      // 新建标签 = 直接打到这条随手记上（只影响随手记这一侧，不写共享标签库、任务详情看不到）
       plus.onclick = () => {
-        new PromptModal(this.app, T("新建标签"), T("标签名"), async (v) => {
+        new PromptModal(this.app, T("新建标签"), T("标签名"), (v) => {
           const name = v.trim().replace(/^#/, "");
           if (!name) return;
-          await this.store.addTag(name);
-          paintLib();
+          if (!tags.includes(name)) tags.push(name);
+          paint(); paintLib();
         }).open();
       };
       lib.appendChild(plus);

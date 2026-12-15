@@ -654,6 +654,7 @@ var DEFAULT_SETTINGS = {
   sideCollapsed: false,
   railCollapsed: false,
   taskGroupsOpen: [],
+  taskBadge: true,
   sortBy: "name",
   sortDir: 1,
   weekStart: 1,
@@ -1432,6 +1433,7 @@ ${stripped}`;
   async setTitle(t2, title) {
     const body = title.trim();
     if (!body) return false;
+    const fromTitle = t2.title;
     const ok = await this.patchLine(t2.file, t2.line, (l) => {
       const m = /^(\s*[-*+]\s+\[[ xX]\]\s+)(.*)$/.exec(l);
       if (!m) return l;
@@ -1441,11 +1443,17 @@ ${stripped}`;
       const tail = [dates, fields2].filter(Boolean).join(" ");
       return `${m[1]}${body}${tail ? " " + tail : ""}`;
     }, t2.title);
-    if (ok) await this.syncTaskEventTitles(t2, body);
+    if (ok) await this.syncTaskEventTitles(t2, body, fromTitle);
     return ok;
   }
-  /** 任务改名后：把它名下所有日程事件行里的标题换成新的（按 [todo:: 任务文件] 认领，顺带修好历史不同步的） */
-  async syncTaskEventTitles(t2, title) {
+  /**
+   * 任务改名后：把**这条任务名下**的日程事件行标题换成新的。
+   *
+   * 关键：一个项目文件（[todo::] 指向的那个）里有很多条任务，事件行上的 `[todo:: 文件]`
+   * 只说明"哪个文件"，**认哪条任务要看行上的标题**。所以只改「标题 === 改名前的旧标题」的行；
+   * 以前按文件一刀切，改一条任务会把同文件里其它任务的日程块全部改名（用户 2026-12-11 报）。
+   */
+  async syncTaskEventTitles(t2, title, fromTitle = t2.title) {
     let n = 0;
     const paths = [...new Set(this.logs.filter((l) => l.taskFile === t2.file).map((l) => l.file))];
     for (const path of paths) {
@@ -1455,12 +1463,24 @@ ${stripped}`;
         if (!line.includes(`[todo:: ${t2.file}]`)) return line;
         const m = /^(\s*[-*+]\s+(?:\d{2}:\d{2}\s*(?:[–-]|~)\s*\d{2}:\d{2}\s+)?)(.*)$/.exec(line);
         if (!m) return line;
+        const cur = m[2].replace(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, "").trim();
+        if (cur !== fromTitle) return line;
         const fields2 = (m[2].match(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g) || []).join(" ");
         n += 1;
         return `${m[1]}${title}${fields2 ? " " + fields2 : ""}`;
       }).join("\n"));
     }
     return n;
+  }
+  /**
+   * 一条日程事件到底挂在哪条任务上：**先按"文件 + 标题"精确认领**。
+   * 标题对不上时，只有该文件里**只有一条任务**才敢兜底——文件里有多条任务时瞎猜，
+   * 会把 B 的事件当成 A 的（同样的坑，2026-12-11 一起修）。
+   */
+  taskForEvent(log) {
+    if (!log.taskFile) return void 0;
+    const same = this.tasks.filter((x) => x.kind === "task" && x.file === log.taskFile);
+    return same.find((x) => x.title === log.title) ?? (same.length === 1 ? same[0] : void 0);
   }
   /** 把一条任务（连同缩进步骤）搬到另一个项目/里程碑下 */
   async moveTask(t2, project, milestone) {
@@ -2181,16 +2201,15 @@ ${line}
         while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
         lines.splice(start, end - start);
         const h = lines.findIndex((l) => new RegExp(`^##\\s+${dateISO}\\s*$`).test(l));
-        const body = log.note ? [`  > ${log.note.replace(/\n/g, "\n  > ")}`] : [];
         if (h >= 0) {
           let last = h + 1;
           for (let i = h + 1; i < lines.length; i++) {
             if (/^##\s/.test(lines[i])) break;
             if (/^\s*[-*+]\s+/.test(lines[i])) last = i + 1;
           }
-          lines.splice(last, 0, line, ...body);
+          lines.splice(last, 0, line);
         } else {
-          lines.push("", `## ${dateISO}`, "", line, ...body);
+          lines.push("", `## ${dateISO}`, "", line);
         }
         ok = true;
         return lines.join("\n");
@@ -2213,16 +2232,15 @@ ${line}
     await this.app.vault.process(target, (data) => {
       const lines = data.split(/\r?\n/);
       const h = lines.findIndex((l) => new RegExp(`^##\\s+${dateISO}\\s*$`).test(l));
-      const body = log.note ? [`  > ${log.note.replace(/\n/g, "\n  > ")}`] : [];
       if (h >= 0) {
         let last = h + 1;
         for (let i = h + 1; i < lines.length; i++) {
           if (/^##\s/.test(lines[i])) break;
           if (/^\s*[-*+]\s+/.test(lines[i])) last = i + 1;
         }
-        lines.splice(last, 0, line, ...body);
+        lines.splice(last, 0, line);
       } else {
-        lines.push("", `## ${dateISO}`, "", line, ...body);
+        lines.push("", `## ${dateISO}`, "", line);
       }
       return lines.join("\n");
     });
@@ -3272,7 +3290,6 @@ var EN = {
   "{a}/{b}\uFF08{p}%\uFF09": "{a}/{b} ({p}%)",
   "{n} \u5929": "{n} days",
   "\u65B0\u5EFA\u968F\u624B\u8BB0": "New note",
-  "\u518D\u52A0\u2026": "Add another\u2026",
   "\u6536\u5F55": "Save",
   "\u6062\u590D\u53D1\u5E03": "Resume publishing",
   "\u7ED3\u675F\u8FD9\u6761": "End this one",
@@ -3343,7 +3360,6 @@ var EN = {
   "\u5220\u9664\u6807\u7B7E": "Delete tag",
   "\u5220\u9664\u6863\u6848": "Delete profile",
   "\u5220\u9664\u8FD9\u6761\u8BB0\u5F55": "Delete this entry",
-  "\u52A0\u6807\u7B7E\uFF0C\u56DE\u8F66": "Add a tag, press Enter",
   "\u53D1\u5E03\u5931\u8D25\uFF1A\u540D\u79F0\u7A7A\u7740": "Publish failed: name is empty",
   "\u53D1\u5E03\u6D88\u606F\u6E90": "Publish feed",
   "\u53EA\u6709\u6807\u9898\u5FC5\u586B\uFF1B\u65F6\u95F4\u5730\u70B9\u4EBA\u7269\u8FD9\u4E9B\u7559\u7740\u66F4\u597D\u627E\uFF0C\u4E5F\u53EF\u4EE5\u7A7A\u7740\u3002": "Only the title is required; date, place and people help you find it later \u2014 they can stay empty.",
@@ -3775,6 +3791,14 @@ var EN = {
   "\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF1B**\u8FD9\u4E00\u5929\u7684\u5907\u6CE8**\uFF08{d}\uFF09\u4E5F\u4F1A\u4E00\u8D77\u5220\u6389\u3002": "The task itself stays; **this day's note** ({d}) will be removed too.",
   "\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF0C\u53EA\u5220\u6389\u8FD9\u4E00\u5929\u6392\u7684\u5757\u3002": "The task itself stays; only this day's entry is removed.",
   "\u4EFB\u52A1\u672C\u8EAB\u4FDD\u7559\uFF0C\u53EA\u6E05\u6389\u6392\u671F\u65E5\u4E0E\u65F6\u95F4\u6BB5\u3002": "The task itself stays; only the scheduled date and time are cleared.",
+  "\u4EFB\u52A1\u9875\u7B7E\u4E0A\u663E\u793A\u6570\u91CF": "Show a count on the Task tab",
+  "\u50CF\u6D88\u606F\u63D0\u9192\u4E00\u6837\uFF0C\u5728\u300C\u4EFB\u52A1\u300D\u9875\u7B7E\u53F3\u4E0A\u89D2\u6807\u51FA\u300C\u4ECA\u5929\u5230\u671F + \u903E\u671F\u300D\u7684\u672A\u5B8C\u6210\u6761\u6570\u3002\u4E0D\u60F3\u770B\u5C31\u5173\u6389\uFF08\u9ED8\u8BA4\u5F00\uFF09\u3002": "A message-style badge at the top-right of the Tasks tab showing how many undone tasks are due today or overdue. Turn it off to hide (on by default).",
+  "\u4ECA\u5929\u5230\u671F + \u903E\u671F\uFF1A{n} \u6761": "{n} due today or overdue",
+  "\u6539\u8FD9\u6761\u7684\u540D\u5B57\u2026": "Rename this block\u2026",
+  "\u53EA\u6539\u8FD9\u4E00\u6761\u65E5\u7A0B\u4E8B\u4EF6\u7684\u540D\u5B57\uFF08\u4E0D\u4F1A\u52A8\u4EFB\u52A1\u672C\u8EAB\uFF09\uFF1B\u7528\u5728\u300C\u8FD9\u6761\u5757\u6302\u9519\u4E86\u300D\u7684\u65F6\u5019\u3002": "Rename only this schedule event (the task itself is untouched). For blocks that ended up attached to the wrong thing.",
+  "\u6539\u8FD9\u6761\u7684\u540D\u5B57": "Rename this block",
+  "\u8FD9\u4E00\u6761\u65E5\u7A0B\u4E8B\u4EF6\u7684\u540D\u5B57": "Name for this schedule event",
+  "\u5DF2\u6539\u8FD9\u4E00\u6761\u7684\u540D\u5B57": "Block renamed",
   "\u66F4\u8FDC": "Later",
   "{a} \u903E\u671F / {b} \u8981\u505A / {c} \u5DF2\u5B8C\u6210 / {d} \u672A\u5206\u914D\u91CC\u7A0B\u7891 / {e} \u5F85\u6392\u671F / {f} \u66F4\u8FDC": "{a} overdue / {b} to do / {c} done / {d} no milestone / {e} unscheduled / {f} later",
   "\u6700\u8FD1 {d}": "nearest {d}",
@@ -4294,7 +4318,7 @@ function tagPicker(store, parent, draft) {
   const tagRow = row(parent, t("\u6807\u7B7E"));
   const tagWrap = el("div", "tlt-quick");
   const known = Array.from(new Set(store.tasks.flatMap((x) => x.tags || [])));
-  const all = Array.from(/* @__PURE__ */ new Set([...store.tags, ...known, ...draft.tags])).filter((x) => x !== "\u5DE5\u4F5C" && x !== "\u4E2A\u4EBA");
+  const all = Array.from(/* @__PURE__ */ new Set([...known, ...draft.tags])).filter((x) => x !== "\u5DE5\u4F5C" && x !== "\u4E2A\u4EBA");
   const paint = () => {
     tagWrap.empty();
     all.forEach((tg) => {
@@ -4945,10 +4969,25 @@ var LogModal = class extends TltModal {
     const { contentEl } = this;
     contentEl.addClass("tlt-modal");
     const taskFile = this.log.taskFile;
-    const task = taskFile ? this.store.tasks.find((x) => x.file === taskFile && x.title === this.log.title) ?? this.store.tasks.find((x) => x.file === taskFile) : void 0;
+    const task = taskFile ? this.store.taskForEvent(this.log) : void 0;
     let title = null;
     if (task) {
-      contentEl.appendChild(el("div", "tlt-log-title-ro", this.log.title));
+      const ro = el("div", "tlt-log-title-ro");
+      ro.appendChild(el("span", "", this.log.title));
+      const rename = el("button", "tlt-btn tlt-btn-mini", t("\u6539\u8FD9\u6761\u7684\u540D\u5B57\u2026"));
+      rename.title = t("\u53EA\u6539\u8FD9\u4E00\u6761\u65E5\u7A0B\u4E8B\u4EF6\u7684\u540D\u5B57\uFF08\u4E0D\u4F1A\u52A8\u4EFB\u52A1\u672C\u8EAB\uFF09\uFF1B\u7528\u5728\u300C\u8FD9\u6761\u5757\u6302\u9519\u4E86\u300D\u7684\u65F6\u5019\u3002");
+      rename.onclick = () => {
+        new PromptModal(this.app, t("\u6539\u8FD9\u6761\u7684\u540D\u5B57"), t("\u8FD9\u4E00\u6761\u65E5\u7A0B\u4E8B\u4EF6\u7684\u540D\u5B57"), (v) => {
+          void (async () => {
+            await this.store.updateLog(this.log, { title: v });
+            this.close();
+            void this.onChange();
+            new Notice(t("\u5DF2\u6539\u8FD9\u4E00\u6761\u7684\u540D\u5B57"));
+          })();
+        }, this.log.title).open();
+      };
+      ro.appendChild(rename);
+      contentEl.appendChild(ro);
       contentEl.appendChild(el("div", "tlt-hint", t("\u4EFB\u52A1\u540D\u8BF7\u5728\u4EFB\u52A1\u8BE6\u60C5\u91CC\u6539\uFF0C\u6539\u5B8C\u8FD9\u91CC\u548C\u65E5\u5386\u4E0A\u7684\u5757\u4F1A\u4E00\u8D77\u66F4\u65B0\u3002")));
     } else if (taskFile && !task) {
       contentEl.appendChild(el("div", "tlt-log-title-ro", this.log.title));
@@ -5837,31 +5876,13 @@ var IdeaModal = class extends TltModal {
         chip.appendChild(x);
         tagWrap.appendChild(chip);
       });
-      const add = el("input", "tlt-tagin");
-      add.placeholder = tags.length ? t("\u518D\u52A0\u2026") : t("\u52A0\u6807\u7B7E\uFF0C\u56DE\u8F66");
-      add.onkeydown = (e) => {
-        void (async () => {
-          if (e.key !== "Enter") return;
-          const v = e.target.value.trim().replace(/^#/, "");
-          if (!v) return;
-          if (!tags.includes(v)) tags.push(v);
-          if (!this.store.tags.includes(v)) await this.store.addTag(v);
-          e.target.value = "";
-          paint();
-          paintLib();
-          tagWrap.querySelector(".tlt-tagin")?.focus();
-        })();
-      };
-      tagWrap.appendChild(add);
     };
     paint();
     contentEl.appendChild(tagWrap);
     contentEl.appendChild(el("div", "tlt-field-label", t("\u6807\u7B7E\u5E93\uFF08\u70B9\u4E00\u4E0B\u52A0\u5165\uFF0C\u270E \u4FEE\u6539\uFF09")));
     const lib = el("div", "tlt-taglib");
     const libTags = () => Array.from(/* @__PURE__ */ new Set([
-      ...this.store.tags,
-      ...this.store.ideas.flatMap((i) => ideaFilterTags(i)),
-      ...this.store.tasks.flatMap((t2) => t2.tags || [])
+      ...this.store.ideas.flatMap((i) => ideaFilterTags(i))
     ])).filter((t2) => !tags.includes(t2));
     const paintLib = () => {
       lib.empty();
@@ -5888,10 +5909,11 @@ var IdeaModal = class extends TltModal {
       const plus = el("span", "tlt-taglib-i plus");
       svgIcon(plus, "plus", 12);
       plus.onclick = () => {
-        new PromptModal(this.app, t("\u65B0\u5EFA\u6807\u7B7E"), t("\u6807\u7B7E\u540D"), async (v) => {
+        new PromptModal(this.app, t("\u65B0\u5EFA\u6807\u7B7E"), t("\u6807\u7B7E\u540D"), (v) => {
           const name = v.trim().replace(/^#/, "");
           if (!name) return;
-          await this.store.addTag(name);
+          if (!tags.includes(name)) tags.push(name);
+          paint();
           paintLib();
         }).open();
       };
@@ -7936,6 +7958,35 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   get cfg() {
     return this.plugin?.store?.settings ?? DEFAULT_SETTINGS;
   }
+  /**
+   * 「任务」页签角标的数量：**今天到期 + 逾期**（未完成、📅 ≤ 今天）。
+   * 全局统计，不看任务页当前的筛选（角标是提醒，不是视图的一部分）。
+   */
+  dueBadgeCount() {
+    const today = todayISO();
+    return this.store.tasks.filter((t2) => t2.kind === "task" && !t2.done && !!t2.due && t2.due <= today).length;
+  }
+  /** 就地改「任务」页签上的角标（跨天时用：不整页重画，免得打断用户手上正在做的事） */
+  refreshTabBadge() {
+    const tbtn = this.contentEl.querySelector('.tlt-tab[data-tab="month"]');
+    if (!tbtn) return;
+    const n = this.store.settings.taskBadge === false ? 0 : this.dueBadgeCount();
+    const old = tbtn.querySelector(".tlt-tabnum");
+    if (n <= 0) {
+      old?.remove();
+      return;
+    }
+    const text = n > 99 ? "99+" : String(n);
+    const tip = t("\u4ECA\u5929\u5230\u671F + \u903E\u671F\uFF1A{n} \u6761", { n });
+    if (old) {
+      old.textContent = text;
+      old.title = tip;
+      return;
+    }
+    const n2 = el("i", "tlt-tabnum", text);
+    n2.title = tip;
+    tbtn.appendChild(n2);
+  }
   get sideOff() {
     return !!this.cfg.sideCollapsed;
   }
@@ -7975,6 +8026,22 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     }, 3e4);
   }
   /**
+   * 跨天跟进：日历停在过去（尤其"旧的今天"）就滚到新的一天。
+   *
+   * 为什么单独抽出来：心跳可能根本没机会跑（电脑睡了一夜、或者当时不在日历页签上），
+   * 那一次"跨天"就被吃掉了——表现就是用户报的"第二天打开 Obsidian，日历还停在昨天"。
+   * 所以每次重画也查一次。
+   */
+  followToday(day = todayISO()) {
+    const crossed = this.nowDay !== "" && day !== this.nowDay;
+    this.nowDay = day;
+    if (crossed && this.viewDate < day) {
+      this.viewDate = day;
+      return true;
+    }
+    return crossed;
+  }
+  /**
    * 心跳一次。`at` 只给测试用；正常走系统时间。
    * 只动"现在"那条线：不重画整个日历，也不会把用户正在看的滚动位置拽走。
    */
@@ -7982,11 +8049,12 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     const now = at ?? /* @__PURE__ */ new Date();
     const nm = now.getHours() * 60 + now.getMinutes();
     const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const crossed = this.nowDay !== "" && day !== this.nowDay;
-    this.nowDay = day;
-    if (this.tab !== "today") return;
+    const crossed = this.followToday(day);
+    if (this.tab !== "today") {
+      if (crossed) this.refreshTabBadge();
+      return;
+    }
     if (crossed) {
-      if (this.calView === "d" && this.viewDate !== day) this.viewDate = day;
       void this.render();
       return;
     }
@@ -8047,6 +8115,12 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   }
   async onOpen() {
     this.registerDomEvent(window, "keydown", (ev) => this.guardEscape(ev), true);
+    this.registerDomEvent(window, "focus", () => {
+      this.tickNow();
+    });
+    this.registerDomEvent(document, "visibilitychange", () => {
+      if (!document.hidden) this.tickNow();
+    });
     this.contentEl.addEventListener("click", (ev) => {
       void this.onClick(ev);
     });
@@ -8097,6 +8171,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
   }
   /* ================= 渲染 ================= */
   async render() {
+    this.followToday();
     const st0 = this.plugin?.store;
     if (st0?.loading && !(st0.tasks || []).length) return;
     const root = this.contentEl;
@@ -8512,9 +8587,15 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
     top.append(panelBtn, theme, add);
     m.appendChild(top);
     const tabs = el("div", "tlt-tabs");
+    const badgeN = this.store.settings.taskBadge === false ? 0 : this.dueBadgeCount();
     [["today", t("\u65E5\u5386")], ["ms", t("\u91CC\u7A0B\u7891")], ["month", t("\u4EFB\u52A1")], ["staff", t("\u4EBA\u5458")], ["ideas", t("\u968F\u624B\u8BB0")], ["draw", t("\u968F\u624B\u753B")]].forEach(([k, label]) => {
       const b = el("button", "tlt-tab" + (this.tab === k ? " on" : ""), t(label));
       b.dataset.tab = k;
+      if (k === "month" && badgeN > 0) {
+        const n = el("i", "tlt-tabnum", badgeN > 99 ? "99+" : String(badgeN));
+        n.title = t("\u4ECA\u5929\u5230\u671F + \u903E\u671F\uFF1A{n} \u6761", { n: badgeN });
+        b.appendChild(n);
+      }
       tabs.appendChild(b);
     });
     m.appendChild(tabs);
@@ -8599,7 +8680,7 @@ var WorkbenchView = class _WorkbenchView extends ItemView {
       const a = hhmmToMin(l.st) || DAY_FROM;
       const b = hhmmToMin(l.en) || a + 30;
       if (l.taskFile) {
-        const t2 = this.store.tasks.find((x) => x.file === l.taskFile && x.title === l.title) ?? this.store.tasks.find((x) => x.file === l.taskFile);
+        const t2 = this.store.taskForEvent(l);
         if (t2) {
           const missed = t2.done && !!t2.doneAt && t2.doneAt > l.due;
           tEvents.push({
@@ -9759,7 +9840,7 @@ ${t2.start} \u2192 ${t2.due || t("\u65E0\u622A\u6B62")}`;
     const prev = el("div", "tlt-idea-prev");
     prev.dataset.ideaprev = "1";
     p.appendChild(prev);
-    const allTags = Array.from(/* @__PURE__ */ new Set([...this.store.tags, ...this.store.ideas.flatMap((i2) => ideaFilterTags(i2))]));
+    const allTags = Array.from(new Set(this.store.ideas.flatMap((i2) => ideaFilterTags(i2))));
     const shown = this.store.ideas.filter((i2) => !this.q || i2.title.includes(this.q) || (i2.body || "").includes(this.q)).filter((i2) => !this.ideaTags.size || ideaFilterTags(i2).some((t2) => this.ideaTags.has(t2)));
     const stale = this.store.ideas.filter((x) => (Date.now() - D(x.at).getTime()) / 864e5 > 14).length;
     const meta = el("div", "tlt-ideas-meta");
@@ -9912,7 +9993,7 @@ ${t2.start} \u2192 ${t2.due || t("\u65E0\u622A\u6B62")}`;
         recs.push({ kind: "log", ...base, done: false });
         return;
       }
-      const t2 = this.store.tasks.find((x) => x.file === l.taskFile && x.title === l.title) ?? this.store.tasks.find((x) => x.file === l.taskFile);
+      const t2 = this.store.taskForEvent(l);
       if (!t2) {
         recs.push({ kind: "log", ...base, done: false });
         return;
