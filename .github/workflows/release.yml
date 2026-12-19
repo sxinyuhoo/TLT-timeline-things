@@ -29,9 +29,7 @@ jobs:
           npm run build
 
       - name: Run tests
-        run: |
-          npm test
-          node test/feed-lifecycle.mjs
+        run: npm run test:all
 
       - name: Check versions match
         run: |
@@ -61,12 +59,18 @@ jobs:
           echo '--- release notes ---'
           cat release-notes.md
 
-      - name: Create release
+      # 幂等：release 已存在（比如上一次只在建 release 之后失败）就补传附件，不报 already_exists
+      - name: Create or update release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          gh release create "$tag" \
-            --title="$tag" \
-            --notes-file release-notes.md \
-            main.js manifest.json styles.css
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title="$tag" --notes-file release-notes.md
+            gh release upload "$tag" main.js manifest.json styles.css --clobber
+          else
+            gh release create "$tag" \
+              --title="$tag" \
+              --notes-file release-notes.md \
+              main.js manifest.json styles.css
+          fi
