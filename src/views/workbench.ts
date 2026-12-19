@@ -1,15 +1,16 @@
 import { t as T } from "../i18n";
 import { ItemView, WorkspaceLeaf, Notice, TFile } from "obsidian";
 import type TLTPlugin from "../main";
-import { Store, DEFAULT_SETTINGS, SORT_KEYS, DEFAULT_SORT, SORT_DEFAULT_DIR } from "../store";
+import { Store, DEFAULT_SETTINGS, SORT_KEYS, DEFAULT_SORT, SORT_DEFAULT_DIR, akaUnits, fitAka } from "../store";
 import type { SortCfg, SortKey } from "../store";
-import type { Idea } from "../data";
+import type { Idea, Goal } from "../data";
 import {
-  Task, Msg, Period, todayISO, addDays, noteGeneralText,
+  Task, Period, todayISO, addDays, noteGeneralText,
   hhmmToMin, minToHHMM, inPeriod, workloadBreakdown, staffWindowDays, D, parseIdeaText, ideaTags, ideaFilterTags, toggleMdCheckbox, floorToHalfHour, nowHalfHour, isPersonal, noteEntryText, taskState } from "../data";
 import type { StaffDim } from "../data";
-import { TaskModal, LogModal, QuickLogModal, QuickTaskModal, StaffModal, AddStaffModal, IdeaModal, MsgModal, TaskPeekModal, MilestonePeekModal, MilestoneModal, ProjectInfoModal, PromptModal, NoteEntryModal, popMenu, el, BlockWhenModal } from "./modals";
+import { TaskModal, LogModal, QuickLogModal, QuickTaskModal, StaffModal, AddStaffModal, IdeaModal, TaskPeekModal, MilestonePeekModal, MilestoneModal, ProjectInfoModal, GoalModal, PromptModal, NoteEntryModal, popMenu, el, BlockWhenModal } from "./modals";
 import { confirmArchiveProject, confirmDeleteTask, confirmRestoreProject } from "../archive";
+import { buildOverviewBody } from "./overview";
 import { ConfirmModal } from "./picker";
 import { setSvgMarkup, svgIcon } from "./dom";
 import { MarkdownRenderer } from "obsidian";
@@ -20,37 +21,6 @@ export const VIEW_TYPE_WORKBENCH = "tlt-workbench";
 /** 日历块的色相盘：低饱和、跟插件配色一路 */
 const BLK_PALETTE = ["#5B6CFF", "#4FB59A", "#8B7CF6", "#D9A05F", "#D9755C", "#7C8BA1", "#B58BC4"];
 
-/**
- * 概览面板的入口图标：一个"右侧栏"轮廓（描边、无填充，和插件整体一个脾气）。
- * 之前用的 ▤ 是个文字方块，太糙了。
- */
-function panelIcon(): SVGSVGElement {
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("width", "15");
-  svg.setAttribute("height", "15");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.35");
-  svg.setAttribute("stroke-linecap", "round");
-  const rect = document.createElementNS(NS, "rect");
-  rect.setAttribute("x", "1.7"); rect.setAttribute("y", "2.7");
-  rect.setAttribute("width", "12.6"); rect.setAttribute("height", "10.6");
-  rect.setAttribute("rx", "2.4");
-  const divider = document.createElementNS(NS, "line");
-  divider.setAttribute("x1", "10.4"); divider.setAttribute("y1", "2.7");
-  divider.setAttribute("x2", "10.4"); divider.setAttribute("y2", "13.3");
-  svg.append(rect, divider);
-  // 右边那一栏里的两小段，表示读数
-  for (const y of ["6.1", "8.6"]) {
-    const tick = document.createElementNS(NS, "line");
-    tick.setAttribute("x1", "11.7"); tick.setAttribute("y1", y);
-    tick.setAttribute("x2", "12.9"); tick.setAttribute("y2", y);
-    svg.appendChild(tick);
-  }
-  return svg;
-}
 const DAY_FROM = 0, DAY_TO = 24 * 60, HOUR_PX = 84;          // 时间轴＝全天 00:00–24:00（每小时 84px：30 分钟的块也有 42px，标题+时间放得下）
 const DAY_END_WRITE = 23 * 60 + 59;
 /** 周视图打开时默认居中的时刻（08:30）：早上到上午这一段最常看 */
@@ -77,8 +47,6 @@ type SortScope = "project" | "milestone" | "task";
 function sortLabel(k: SortKey): string {
   return { name: T("名称"), created: T("创建时间"), due: T("截止时间"), progress: T("完成进度"), pri: T("优先级") }[k];
 }
-const kindLabel = (k: string) => ({ ask: T("要求"), event: T("活动"), risk: T("风险"), note: T("通知") })[k] || k;
-const KIND_COLOR: Record<string, string> = { ask: "#8B7CF6", event: "#4FB59A", risk: "#D98B5F", note: "#7C8BA1" };
 const weekday = (i: number) => [T("日"), T("一"), T("二"), T("三"), T("四"), T("五"), T("六")][i] || "";
 
 /** ISO 周号（第几周） */
@@ -210,7 +178,7 @@ export class WorkbenchView extends ItemView {
   private proj: string | null = null;
   private q = "";
   private expanded = new Set<string>();
-  private rhythmView: "bars" | "star" | "lanes" = "star";
+  /* 节奏面板不再切图（条带/泳道已并入：跨度看星图、拥挤度看负载条） */
   private taskDim: TaskDim = "m";
   private showArchived = false;
   /** 日历时间轴滚到哪了（按日期记）：同一天重渲要保住，换天才自动定位 */
@@ -230,7 +198,7 @@ export class WorkbenchView extends ItemView {
 
   /* ---------------- 断点档位（宽 / 中 / 窄 / 手机） ----------------
    * 判断依据是**这个视图容器**有多宽，不是窗口——Obsidian 自己的左右侧栏占多少，只有容器知道。
-   * 每档的默认收栏策略：中档收消息栏、窄档再收左栏、手机档全收（点左上角/右上角唤出抽屉）。
+   * 每档的默认收栏策略：中档收左栏、手机档全收（点左上角唤出抽屉）。
    * 用户在某一档手动展开过，那一档就不再自动收（不跟人抢）。
    */
   private measureTier(): "wide" | "mid" | "narrow" | "phone" {
@@ -249,7 +217,6 @@ export class WorkbenchView extends ItemView {
     this.tier = t;
     this.contentEl.dataset.tier = t;
     // 只在真正的手机档自动收栏：桌面窗口开着侧栏时（约 900px）不该被收起来——
-    // 那会让"折叠/展开"看起来像手机端的抽屉逻辑（用户报过：消息栏图标变了、再打开变成悬浮的）
     const wantSideCollapsed = t === "phone";
     const wantRailCollapsed = t === "phone";
     if (this.manualSide !== t && !!this.cfg.sideCollapsed !== wantSideCollapsed) this.cfg.sideCollapsed = wantSideCollapsed;
@@ -259,6 +226,9 @@ export class WorkbenchView extends ItemView {
   private taskTag: string | null = null;
   /** 人员视图的时间窗口：本月 / 下个月 / 全部 */
   private staffDim: StaffDim = "m";
+  /** 月视图的看法：日程（月历网格，默认）/ 概览（读数与人员）。纯界面状态，不落盘。 */
+  private monthMode: "grid" | "overview" = "grid";
+
   /** 概览面板点进来的快捷筛选（任务侧）：late 逾期 / noowner 未指派 / nodue 未排期 / urgent 紧急 */
   quick: "late" | "noowner" | "nodue" | "urgent" | "monthdue" | null = null;
   /** 概览面板点进来的快捷筛选（人员侧）：busy 饱和 / idle 空闲 */
@@ -324,8 +294,6 @@ export class WorkbenchView extends ItemView {
   private focusTries = 0;
   /** 定位方式：false＝把目标时刻放到视口 42% 处（居中偏上）；true＝让目标时刻**贴着视口顶部** */
   private focusTop = false;
-  /** 消息中心浮层是否展开（纯界面状态，不落盘） */
-  private msgsOpen = false;
   /** 上一次自动居中的"视图+日期"，用来判断这次要不要重新居中 */
   private calFocusKey = "";
   /** 周视图同一天重渲时恢复的滚动位置（上一屏还是周视图才作数） */
@@ -389,16 +357,6 @@ export class WorkbenchView extends ItemView {
     this.registerDomEvent(window, "focus", () => { this.tickNow(); });
     this.registerDomEvent(document, "visibilitychange", () => { if (!document.hidden) this.tickNow(); });
     this.contentEl.addEventListener("click", (ev) => { void this.onClick(ev); });
-    // 浮层开着时：点工作台任意处＝收起（捕获阶段吃掉这一下，别让它顺手又触发一次操作）
-    this.contentEl.addEventListener("pointerdown", (ev) => {
-      if (!this.msgsOpen) return;
-      const t = ev.target as HTMLElement | null;
-      if (!t) return;
-      if (t.closest(".tlt-msgs-float") || t.closest("[data-msgs]")) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      void this.closeMsgs();
-    }, true);
     await this.ensureData();
     // 挂 ResizeObserver：视图从"没有尺寸"变成"有尺寸"的那一刻补做定位。
     // 只靠 setTimeout 重试不够——插件刚更新完，第一屏可能好几秒都没有真实高度。
@@ -484,10 +442,6 @@ export class WorkbenchView extends ItemView {
     app.appendChild(this.sidebar());
     app.appendChild(this.main());
     root.appendChild(app);
-    // 消息中心：**浮层**，不占布局宽度（不再挤压中间的工作台）。
-    // 点顶栏「消息」才出现；点右上角 ✕ 或点工作台任意处就收起。
-    if (this.msgsOpen) root.appendChild(this.msgsFloat());
-
     this.bindInputs(app);
     const work = app.querySelector<HTMLElement>(".tlt-work");
     if (work) work.scrollTop = prevScroll;
@@ -686,26 +640,54 @@ export class WorkbenchView extends ItemView {
       empty.appendChild(add);
       scroll.appendChild(empty);
     }
+    // 头像框的宽度：**整列统一**（按最长关键词算，30–66px）——每个框各宽各的会让名字左缘参差；
+    // 字号按关键词的"宽度单位"分档：中文 4–6 字、英文两个词都放得下，超长才会截（截了全称进 tooltip）。
+    const akaOf = new Map<string, string>();
+    const akaU = new Map<string, number>();
+    projects.forEach((p) => {
+      const a = fitAka(this.store.projectAka(p) || "·", 4.6);
+      akaOf.set(p, a); akaU.set(p, akaUnits(a));
+    });
+    const maxU = Math.max(2, ...projects.map((p) => akaU.get(p) || 0));
+    const avW = Math.max(30, Math.min(50, Math.round(13 + maxU * 9.2)));      // 上限 50：侧栏只有 232px，框再宽名字就没地方了
+    const avFont = (u: number) => (u <= 1.3 ? 11.5 : u <= 2.4 ? 10.5 : u <= 3.6 ? 9.5 : 8.5);
     projects.forEach((p) => {
       const list = all.filter((t) => t.project === p);
       const pct = list.length ? Math.round((list.filter((t) => t.done).length / list.length) * 100) : 0;
       const pinned = this.store.isPinned(p);
       const card = el("div", "tlt-proj" + (this.proj === p ? " on" : "") + (pinned ? " pin" : ""));
-      if (pinned) card.title = T("已置顶");
       card.dataset.proj = p;
+      card.setCssProps({ "--tlt-avw": avW + "px" });
       const row = el("div", "tlt-prow");
-      const sw = el("span", "tlt-sw");
-      sw.setCssProps({ "--tlt-sw": this.projColor(p) });
+      // 头像＝项目色 + 关键词（frontmatter aka 或自动取，像飞书群头像那样先认头像）；
+      // 外圈一圈细环表示完成度——数字退到 tooltip，行里只留名字与真正要紧的标记
+      const doneCount = list.filter((t) => t.done).length;
+      const av = el("span", "tlt-pav");
+      av.setCssProps({ "--tlt-sw": this.projColor(p), "--tlt-pct": pct + "%", width: avW + "px" });
+      const akaFull = this.store.projectAka(p) || "·";
+      const akaShow = akaOf.get(p) || "·";
+      const akaEl = el("b", "tlt-pav-k", akaShow);
+      akaEl.setCssProps({ "font-size": avFont(akaU.get(p) || 0) + "px" });
+      av.appendChild(akaEl);
+      av.title = (akaShow !== akaFull ? `${akaFull} · ` : "") + T("{p}% 完成（{d}/{n}）", { p: pct, d: doneCount, n: list.length });
       const nameEl = el("span", "tlt-pname", p);
       const pdesc = this.store.projectDesc(p);
       if (pdesc) nameEl.title = pdesc;
-      // 名称边上一个小笔：改名称 / 写描述（点卡片整体仍然是筛选）
+      else nameEl.title = p;
+      row.append(av, nameEl, el("span", "tlt-ppct2", pct + "%"));      // 进度：环 + 数字（悬停还有明细）
+      // 重点标记：逾期条数（有才出现，红点）
+      const lateN = list.filter((t) => !t.done && t.due && t.due < todayISO()).length;
+      if (lateN) {
+        const late = el("span", "tlt-plate", String(lateN));
+        late.title = T("{n} 条逾期", { n: lateN });
+        row.appendChild(late);
+      }
+      // 名称边上的小笔：改名称 / 描述 / 简称（点卡片整体仍然是筛选）
       const edit = el("button", "tlt-pedit");
-
       svgIcon(edit, "pen", 12);
-      edit.title = T("项目信息（名称 / 描述）");
+      edit.title = T("项目信息（名称 / 描述 / 简称）");
       edit.dataset.projedit = p;
-      row.append(sw, nameEl, edit, el("span", "tlt-ppct", pct + "%"));
+      row.appendChild(edit);
       // 项目级动作：悬停出现「…」，右键也可以
       const more = el("button", "tlt-pmore");
       svgIcon(more, "dots", 13);
@@ -717,11 +699,9 @@ export class WorkbenchView extends ItemView {
         ev.preventDefault();
         this.projectMenu(card, p, { x: ev.clientX, y: ev.clientY });
       });
-      const bar = el("div", "tlt-pbar");
-      const fill = el("i"); fill.style.width = pct + "%"; bar.appendChild(fill);
-      const meta = el("div", "tlt-pmeta", T("{a} 项未完成 · {b} 个里程碑任务", { a: list.filter((t) => !t.done).length, b: list.filter((t) => t.milestone).length }));
-      card.append(row, bar, meta);
-      if (pdesc) card.appendChild(el("div", "tlt-pdesc", pdesc));   // 有描述就直接显示一行，不用悬停
+      card.appendChild(row);
+      // 描述只给当前选中的那个项目显示一行（其他的挂在名字 tooltip 里）——少即是多
+      if (pdesc && this.proj === p) card.appendChild(el("div", "tlt-pdesc", pdesc));
       scroll.appendChild(card);
     });
     // 已归档：和里程碑视图一样分组，默认收起
@@ -745,7 +725,10 @@ export class WorkbenchView extends ItemView {
           const card = el("div", "tlt-proj arch");
           card.dataset.archproj = f.path;
           const row = el("div", "tlt-prow");
-          row.append(el("span", "tlt-sw arch"), el("span", "tlt-pname", f.basename));
+          const avA = el("span", "tlt-pav arch");
+          avA.setCssProps({ width: avW + "px" });
+          avA.appendChild(el("b", "tlt-pav-k", fitAka(this.store.projectAka(f.basename) || "·", 4.6)));
+          row.append(avA, el("span", "tlt-pname", f.basename));
           const more = el("button", "tlt-pmore");
           svgIcon(more, "dots", 13);
           more.title = T("还原 / 打开文件");
@@ -849,34 +832,19 @@ export class WorkbenchView extends ItemView {
     starBtn.title = T("星图");
     svgIcon(starBtn, "spark", 14);
     top.appendChild(starBtn);
-    const mRail = el("button", "tlt-btn tlt-icobtn tlt-msgs-entry" + (this.msgsOpen ? " on" : ""));
-    mRail.dataset.msgs = "1";
-    mRail.title = T("消息");
-    mRail.setAttribute("aria-label", T("消息"));
-    svgIcon(mRail, "inbox", 15);
-    top.appendChild(mRail);
-
-    // 概览面板入口：放在明暗切换左边（挨着日常要用的那几个小按钮，别丢在左边的面包屑尾巴上）
-    const panelBtn = el("button", "tlt-btn tlt-icobtn");
-    panelBtn.title = T("TLT 概览面板（右侧栏）");
-    panelBtn.dataset.panelopen = "1";
-    panelBtn.setAttribute("aria-label", T("TLT 概览面板（右侧栏）"));
-    panelBtn.appendChild(panelIcon());
-    // 注意：不要在这里再挂 onclick——视图根部有个委托点击（[data-panelopen]）已经在处理，
-    // 两边都挂会"开一次又关一次"，表现就是点了没反应。
     const theme = el("button", "tlt-btn tlt-theme-btn", this.plugin.isLight() ? "☾" : "☀");
     theme.dataset.tltTheme = "1";
     theme.title = T("切换明暗");
     theme.onclick = (ev) => { ev.stopPropagation(); this.plugin.toggleTheme(); };
     const add = el("button", "tlt-btn pri lg tlt-newbtn", T("＋ 新建"));
     add.dataset.newtask = "1";
-    top.append(panelBtn, theme, add);
+    top.append(theme, add);
     m.appendChild(top);
 
     const tabs = el("div", "tlt-tabs");
     // 「任务」页签上的数量角标：像消息提醒一样标出"今天到期 + 逾期"的未完成条数（设置里可关，默认开）
     const badgeN = this.store.settings.taskBadge === false ? 0 : this.dueBadgeCount();
-    [["today", T("日历")], ["ms", T("里程碑")], ["month", T("任务")], ["staff", T("人员")], ["ideas", T("随手记")], ["draw", T("随手画")]].forEach(([k, label]) => {
+    [["today", T("日历")], ["goals", T("目标")], ["ms", T("里程碑")], ["month", T("任务")], ["staff", T("人员")], ["ideas", T("随手记")], ["draw", T("随手画")]].forEach(([k, label]) => {
       const b = el("button", "tlt-tab" + (this.tab === k ? " on" : ""), T(label));
       b.dataset.tab = k;
       if (k === "month" && badgeN > 0) {
@@ -896,6 +864,7 @@ export class WorkbenchView extends ItemView {
       else work.appendChild(this.paneCalYear());
     }
     if (this.tab === "month") work.appendChild(this.paneMonth());
+    if (this.tab === "goals") work.appendChild(this.paneGoals());
     if (this.tab === "staff") work.appendChild(this.paneStaff());
     if (this.tab === "ideas") work.appendChild(this.paneIdeas());
     if (this.tab === "ms") work.appendChild(this.paneMilestones());
@@ -905,7 +874,7 @@ export class WorkbenchView extends ItemView {
   }
 
   private tabName() {
-    const names: Record<string, string> = { today: T("日历"), month: T("任务"), ms: T("里程碑"), staff: T("人员"), ideas: T("随手记"), draw: T("随手画") };
+    const names: Record<string, string> = { today: T("日历"), month: T("任务"), ms: T("里程碑"), goals: T("目标"), staff: T("人员"), ideas: T("随手记"), draw: T("随手画") };
     return names[this.tab] ? T(names[this.tab]) : "";
   }
 
@@ -1097,6 +1066,8 @@ export class WorkbenchView extends ItemView {
         c.textContent = `${t.title}${t.wl ? " · " + t.wl + "%" : ""}`;
         const lateDays = t.due ? -dayDiff(todayISO(), t.due) : 0;    // 相对"今天"算，和任务视图同一个口径
         if (lateDays > 0) c.appendChild(el("span", "tlt-chip-late", " · " + T("逾期 {n} 天", { n: lateDays })));
+        const segs = this.segsOn(sel, t);
+        if (segs > 0) c.appendChild(el("span", "tlt-chip-seg", " · " + T("已排 {n} 段", { n: segs })));
         c.title = `${t.title}${stateLabel(t) ? " · " + stateLabel(t) : ""}`;   // 状态补充在悬停里，不占地方
         const sb = stateBarOf(t);            // 竖条要最后插：textContent 会把已挂上的子节点清掉
         if (sb) c.insertBefore(sb, c.firstChild);
@@ -1153,6 +1124,13 @@ export class WorkbenchView extends ItemView {
   private logsOn(k: string): Task[] {
     return this.store.logs.filter((l) => l.due === k).sort((a, b) => (hhmmToMin(a.st) || 0) - (hhmmToMin(b.st) || 0));
   }
+  /** 这天给这条任务排了几段（日程事件 + 任务自带的计划块各算一段）：候选里的"已排 N 段"标记用 */
+  private segsOn(k: string, t: Task): number {
+    const fromLogs = this.store.logs.filter((l) => l.due === k && l.taskFile === t.file && l.title === t.title).length;
+    const own = t.st && dayOfBlock(t) === k ? 1 : 0;
+    return fromLogs + own;
+  }
+
   /**
    * 「这天要做的」候选：当天截止的 + （span 模式下）已经开展中的。
    * 过滤口径（用户在 0.9.97 定的）：
@@ -1174,11 +1152,9 @@ export class WorkbenchView extends ItemView {
     const rank = (t: Task) => (t.due === k ? 0 : t.due && t.due < k ? 1 : 2);
     return this.store.tasks
       .filter((t) => {
-        if (t.done) return false;
-        // 老式排期（任务自带时间）：只在它自己那天算"已排"，别的天照样可以再排一条
-        if (t.st && dayOfBlock(t) === k) return false;
-        // 新式：这天已经给它排过日程事件了，就别再出现在候选里
-        if (this.store.logs.some((l) => l.due === k && l.taskFile === t.file && l.title === t.title)) return false;
+        if (t.done) return false;                    // 勾了完成才从"这天要做的"里消失
+        // 排过的不再藏起来：它还是这天要做的活，**再点一下＝再排一段**（用户 2026-12-15：
+        // 上午排过、下午接着做，以前它从候选里消失，只能自己手动再建块）
         if (!inScope(t)) return false;
         if (mineOnly && !t.owners.includes(me)) return false;
         // 候选有三条路（"这天要做的"＝这天能排的事）：
@@ -1208,7 +1184,6 @@ export class WorkbenchView extends ItemView {
     const days: string[] = [];
     for (let i = -3; i <= 17; i++) days.push(addDays(todayISO(), i));
     const load = (k: string) => this.store.tasks.filter((t) => t.due && t.start ? t.start <= k && t.due >= k : t.due === k).length;
-    const max = Math.max(1, ...days.map(load));
     const dueN = this.store.tasks.filter((t) => !t.done && t.due && t.due >= todayISO() && t.due <= days[days.length - 1]).length;
     const msN = this.store.milestones().filter((m) => m.tasks.some((t) => t.due && t.due >= todayISO())).length;
     let busy = days[0], bn = -1;
@@ -1218,165 +1193,84 @@ export class WorkbenchView extends ItemView {
     head.append(el("span", "tlt-rhythm-t", T("节奏 · 21 天")));
     head.appendChild(el("span", "tlt-rhythm-s", T("{a} 个到期 · {b} 个里程碑 · 最挤 {c}（{d} 件）", { a: dueN, b: msN, c: `${D(busy).getMonth() + 1}/${D(busy).getDate()}`, d: bn })));
     head.appendChild(el("span", "tlt-spacer"));
-    const seg = el("div", "tlt-seg tlt-rhythm-seg");
-    ([["bars", T("条带")], ["star", T("星图")], ["lanes", T("泳道")]] as const).forEach(([k, t]) => {
-      const b = el("button", "tlt-seg-b" + (this.rhythmView === k ? " on" : ""), t);
-      b.dataset.rhythm = k;
-      seg.appendChild(b);
-    });
-    head.appendChild(seg);
     wrap.appendChild(head);
 
-    if (this.rhythmView === "star") {
-      wrap.appendChild(this.starMap());
-      return wrap;
-    }
-    if (this.rhythmView === "lanes") {
-      wrap.appendChild(this.laneChart());       // 纵轴＝项目，横轴＝天
-      return wrap;
-    }
-
-    const mini = el("div", "tlt-mini");
-    days.forEach((k) => {
-      const n = load(k);
-      const c = el("span", "tlt-mini-cell" + (k === todayISO() ? " today" : ""));
-      c.dataset.day = k;
-      const i = el("i");
-      i.style.height = `${n ? 6 + Math.round((n / max) * 22) : 3}px`;
-      i.style.opacity = String(n ? 0.35 + Math.min(0.55, n * 0.13) : 0.08);
-      c.appendChild(i);
-      c.title = T("{k} · {n} 件", { k, n });
-      mini.appendChild(c);
-    });
-    wrap.appendChild(mini);
+    // 图不再切换：左＝星图（项目×时间跨度），右＝21 天负载条（哪天挤）。两种信息并排看。
+    const body = el("div", "tlt-rhythm-b");
+    body.appendChild(this.starMap());
+    body.appendChild(this.loadStrip(days, load));
+    wrap.appendChild(body);
     return wrap;
   }
 
-  /** 极坐标时间线：半径=时间，扇区=项目，连线=同一个人 */
   /**
-   * 泳道图：纵轴＝项目（一条泳道一个项目），横轴＝天（一天一格）。
-   * 每个任务一根小条：左端＝开始日（没写就用创建日），右端＝截止日（没写就一个小点）。
-   * 颜色：进行中＝主色、逾期＝橙、已完成＝灰。点一下开任务详情。
+   * 21 天负载条：一天一列，柱高＝那天要做的活（跨天任务每天都算，和星图同一口径）。
+   * 按周分组留缝；今天用强调色钉住；点一下跳去那天。
+   * 标题行与星图同款（.tlt-chart-h），柱区与星图画布同高、页脚行同高——两张图左右对齐。
    */
-  private laneChart(): HTMLElement {
-    const box = el("div", "tlt-lanes");
-    const dayMs = 86400000;
-    const asMs = (k?: string) => (k ? D(k).getTime() : NaN);
-    const tasks = this.store.tasks.filter((t) => t.kind === "task" && (t.start || t.created || t.due));
-    const pts: number[] = [];
-    tasks.forEach((t) => [t.start, t.created, t.due].forEach((k) => { const v = asMs(k); if (!Number.isNaN(v)) pts.push(v); }));
-    if (!pts.length) {
-      box.appendChild(el("div", "tlt-hint", T("还没有带日期的任务：给任务写上 🛫（开始）/ 📅（截止）就会出现在这里。")));
-      return box;
-    }
-    // 窗口以**今天**为中心：左 21 天、右 75 天。
-    // 之前是按数据最小~最大铺（还限 120 天），任务只要有半年前的记录，窗口就整段跑到过去，
-    // 当月的任务直接被裁掉——用户看到的就是"看不到这个月的、屏幕上全是老任务"。
-    const today = todayISO();
-    let from = asMs(today) - 28 * dayMs;
-    let to = asMs(today) + 70 * dayMs;
-    const inWin = (t: { start?: string; created?: string; due?: string }) => {
-      const v = [t.start, t.created, t.due].map((k) => (k ? D(k).getTime() : NaN)).filter((n) => !Number.isNaN(n));
-      return v.some((n) => n >= from && n <= to);
-    };
-    if (!tasks.some(inWin)) {
-      // 窗口里一个都没有：退回"按数据铺满"，别给一张空图
-      const pad = 3 * dayMs;
-      from = Math.min(...pts) - pad;
-      to = Math.min(Math.max(...pts) + pad, from + 120 * dayMs);
-    }
-    const span = Math.max(1, Math.round((to - from) / dayMs));
-    const pos = (v: number) => ((v - from) / (span * dayMs)) * 100;
-
-    // 每个项目一条泳道，任务多的排上面
-    const byProj = new Map<string, Task[]>();
-    tasks.forEach((t) => {
-      const k = t.project || T("未归项目");
-      const arr = byProj.get(k);
-      if (arr) arr.push(t); else byProj.set(k, [t]);
+  private loadStrip(days: string[], load: (k: string) => number): HTMLElement {
+    const box = el("div", "tlt-load");
+    const head = el("div", "tlt-chart-h");
+    head.append(el("span", "tlt-chart-t", T("21 天负载")), el("span", "tlt-chart-s", T("柱高＝那天要做的活")));
+    box.appendChild(head);
+    const max = Math.max(1, ...days.map(load));
+    const row = el("div", "tlt-load-row");
+    const ticks = el("div", "tlt-load-ticks");
+    days.forEach((k) => {
+      const n = load(k);
+      const dw = D(k).getDay();
+      const col = el("span", "tlt-load-c"
+        + (k === todayISO() ? " today" : "")
+        + (dw === 1 ? " week0" : "")
+        + (dw === 0 || dw === 6 ? " wk" : ""));
+      col.dataset.day = k;                                    // 点一下＝跳去那天（复用 [data-day] 委托）
+      const bar = el("i", "tlt-load-b");
+      const lvl = !n ? "z0" : n >= max ? "z3" : n >= Math.max(1, Math.round(max / 2)) ? "z2" : "z1";
+      bar.addClass("lvl-" + lvl);
+      bar.style.height = `${!n ? 4 : 10 + Math.round((n / max) * 84)}%`;
+      col.appendChild(bar);
+      col.title = T("{k} · {n} 件", { k, n });
+      row.appendChild(col);
+      const tk = el("span", "tlt-load-k" + (dw === 1 ? " week0" : "") + (k === todayISO() ? " today" : ""));
+      tk.textContent = k === todayISO() ? T("今") : dw === 1 ? k.slice(5).replace("-", "/") : "";
+      ticks.appendChild(tk);
     });
-    const rows = Array.from(byProj.entries()).sort((x, y) => y[1].length - x[1].length);
-
-    // 月份刻度：每月 1 号一条淡线 + 标一个月名
-    const ticks = el("div", "tlt-lane-ticks");
-    ticks.appendChild(el("span", "tlt-lane-gut"));
-    const track = el("div", "tlt-lane-track");
-    let cur = D(new Date(from).toISOString().slice(0, 10));
-    cur = new Date(cur.getFullYear(), cur.getMonth(), 1);
-    const end = new Date(to);
-    while (cur.getTime() <= end.getTime()) {
-      const x = pos(cur.getTime());
-      if (x >= 0 && x <= 100) {
-        const t = el("span", "tlt-lane-tick");
-        t.setCssProps({ left: `${x}%` });
-        t.textContent = `${cur.getMonth() + 1}月`;
-        track.appendChild(t);
-      }
-      cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
-    }
-    const nowX = pos(asMs(todayISO()));
-    if (nowX >= 0 && nowX <= 100) {
-      const n = el("span", "tlt-lane-today");
-      n.setCssProps({ left: `${nowX}%` });
-      n.title = T("今天");
-      track.appendChild(n);
-    }
-    ticks.appendChild(track);
+    box.appendChild(row);
     box.appendChild(ticks);
-
-    const body = el("div", "tlt-lane-body");
-    rows.forEach(([proj, list]) => {
-      const row = el("div", "tlt-lane");
-      const name = el("div", "tlt-lane-n");
-      name.appendChild(el("span", "tlt-lane-pn", proj));
-      name.appendChild(el("span", "tlt-lane-pc", String(list.length)));
-      const lane = el("div", "tlt-lane-track");
-      list
-        .slice()
-        .sort((a2, b2) => String(a2.start || a2.created || a2.due).localeCompare(String(b2.start || b2.created || b2.due)))
-        .forEach((t) => {
-          const sMs = asMs(t.start || t.created || t.due);
-          const eMs = asMs(t.due);
-          const a = Number.isNaN(sMs) ? (Number.isNaN(eMs) ? from : eMs) : sMs;
-          const b = Number.isNaN(eMs) ? a : Math.max(a, eMs);
-          const left = pos(a);
-          const width = Math.max(0.7, pos(b + dayMs) - left);
-          if (left > 100 || left + width < 0) return;            // 窗口外的就不画
-          const onlyDue = !t.start;                              // 只有截止日（没写开始）→ 画成点，别假装出了个跨度
-          const bar = el("span", "tlt-lane-b" + (t.done ? " done" : "")
-            + (!t.due && !t.done ? " open" : "")
-            + (onlyDue ? " dot" : "")
-            + (t.due && t.due < todayISO() && !t.done ? " late" : ""));
-          bar.setCssProps({ left: `${Math.max(0, left + (onlyDue ? width / 2 : 0))}%`, width: `${Math.min(100 - Math.max(0, left), width)}%` });
-          bar.dataset.task = t.id;
-          bar.title = onlyDue
-            ? `${t.title}\n${T("只有截止日")}：${t.due}\n${T("写个 🛫 开始日就画成跨天的条")}`
-            : `${t.title}\n${t.start} → ${t.due || T("无截止")}`;
-          lane.appendChild(bar);
-        });
-      const nowMk = el("span", "tlt-lane-today soft");
-      nowMk.setCssProps({ left: `${Math.max(0, Math.min(100, nowX))}%` });
-      lane.appendChild(nowMk);
-      row.append(name, lane);
-      body.appendChild(row);
-    });
-    box.appendChild(body);
-    box.appendChild(el("div", "tlt-lane-foot", T("纵轴＝项目，横轴＝天；实线长条＝跨天任务（🛫 开始日 → 📅 截止日），圆点＝只写了截止日的任务；点一下开任务详情。窗口＝今天前后 {a} 天。", { a: span })));
     return box;
   }
 
+  /** 极坐标时间线：半径=时间，扇区=项目，连线=同一个人 */
   private starMap(): HTMLElement {
     const box = el("div", "tlt-star-box");
+    // 小标题行：和右边「21 天负载」同一套（标题 + 一句说明）——两张图各说各的，图例不再飘到中间
+    const head = el("div", "tlt-chart-h");
+    head.append(el("span", "tlt-chart-t", T("星图")),
+      el("span", "tlt-chart-s", T("扇区＝项目 · 半径＝时间（一圈 7 天）· 滚轮缩放")));
+    box.appendChild(head);
     const wrap = el("div", "tlt-star-wrap");
     const svg = createSvg("svg");
     svg.setAttribute("class", "tlt-star");
-    svg.setAttribute("viewBox", "0 0 560 240");
-    const redraw = () => { setSvgMarkup(svg, this.starBody(560, 240)); };
-    redraw();
+    let dw = 540, dh = 302;
+    const paint = (w: number, h: number) => {
+      dw = w; dh = h;                                   // 记下当前尺寸：滚轮缩放/拖动重画都按它
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      setSvgMarkup(svg, this.starBody(w, h));
+    };
+    const redraw = () => paint(dw, dh);
+    // 先给一版；挂载后按容器真实尺寸重画——1 SVG 单位＝1 CSS 像素，
+    // 画布高度由 CSS 给定（--tlt-chart-h），宽屏不会再被放大拉高
+    paint(dw, dh);
+    window.setTimeout(() => {
+      const w = Math.round(wrap.clientWidth || 0) || dw;
+      const h = Math.round(wrap.clientHeight || 0) || dh;
+      paint(Math.max(280, w), Math.max(150, h));
+    }, 0);
     wrap.appendChild(svg);
     box.appendChild(wrap);
-    // 图例：带样张，摆到右侧把横向留白用起来
+    // 图例：挂在星图自己下面（横排一行、带顶线），和右边柱状图的刻度行同一高度
     const legend = el("div", "tlt-star-legend");
+    legend.appendChild(el("span", "tlt-lg-k", T("图例")));
     const item = (mark: string, text: string) => {
       const r = el("div", "tlt-lg");
       const i = el("i", mark);
@@ -1387,8 +1281,6 @@ export class WorkbenchView extends ItemView {
     item("dot done", T("任务：已完成"));
     item("dia", T("里程碑"));
     item("line", T("同一个人"));
-    item("ring", T("半径＝时间，一圈 7 天"));
-    legend.appendChild(el("div", "tlt-lg-sec", T("内圈是今天；扇区＝项目；滚轮缩放、拖动平移")));
     box.appendChild(legend);
 
     box.addEventListener("wheel", (e) => {
@@ -1446,7 +1338,9 @@ export class WorkbenchView extends ItemView {
   /** 星图的 SVG 内容（随缩放/平移变化） */
   private starBody(W: number, H: number): string {
     const cx = W / 2 + this.starPan.x, cy = H / 2 + this.starPan.y;
-    const r0 = 30 * this.starZoom, R = 76 * this.starZoom;
+    // 半径跟着画布走：留 36px 给两圈标签（外圈 R+26 + 字高）
+    const R = Math.max(40, Math.min(W, H) / 2 - 36) * this.starZoom;
+    const r0 = Math.max(18, R * 0.4);
     const FROM = -3, TO = 21;
     const tasks = this.store.tasks.filter((t) => t.due);
     // 全部项目都画：扇形数 = 项目数（之前只取前 8 个，项目多了会悄悄少画）
@@ -1490,16 +1384,23 @@ export class WorkbenchView extends ItemView {
     // 项目一多，同一圈的字会互相压住；撞到已放好的就往外挪一圈，两圈都放不下才不画
     //（不画也不丢信息：扇形上有 tooltip，左侧栏也列着全部项目）。
     // 摆放顺序按任务数从多到少——忙的项目优先拿到位置，被挤掉的总是小项目。
-    const maxLen = projects.length > 12 ? 10 : projects.length > 8 ? 14 : 18;
+    // 长度不按「几个字」硬截，而是按画布还剩多少宽度截（外圈 R+26 到画布边，两头各留 6）：
+    // 画布窄一点也放得下，不至于一截就贴到边。
+    const avail = Math.max(36, Math.min(104, W / 2 - (R + 26) - 6));
+    const fit = (p: string) => {
+      if (labelWidth(p) <= avail) return p;
+      const chars = Array.from(p);
+      while (chars.length > 1 && labelWidth(chars.join("") + "…") > avail) chars.pop();
+      return chars.join("") + "…";
+    };
     const labelOrder = projects.map((p, i) => i).sort((a, b) => (byP[projects[b]] || []).length - (byP[projects[a]] || []).length);
     labelOrder.forEach((i) => {
       const p = projects[i];
       const am = ((-90 + (i + 0.5) * span) * Math.PI) / 180;
       const anchor = Math.abs(Math.cos(am)) < 0.3 ? "middle" : Math.cos(am) > 0 ? "start" : "end";
-      const chars = Array.from(p);
-      const label = chars.length > maxLen ? chars.slice(0, maxLen - 1).join("") + "…" : p;
+      const label = fit(p);
       const w = labelWidth(label);
-      for (const ring of [R + 16, R + 34]) {
+      for (const ring of [R + 12, R + 26]) {
         const lx = cx + Math.cos(am) * ring, ly = cy + Math.sin(am) * ring;
         const x0 = anchor === "end" ? lx - w : anchor === "middle" ? lx - w / 2 : lx;
         const box = { x0: x0 - 3, x1: x0 + w + 3, y0: ly - 11, y1: ly + 5 };
@@ -1558,6 +1459,127 @@ export class WorkbenchView extends ItemView {
         <title>${escapeXml(m.name)}</title></g>`;
     });
     return body;
+  }
+
+  /* ---------- 目标（方向） ---------- */
+
+  /** 目标的颜色：按顺序取色（和项目配色同一盘，望过去能对得上） */
+  goalColor(key: string): string {
+    const i = this.store.goals.findIndex((g) => g.key.toLowerCase() === key.toLowerCase());
+    return PROJ_COLORS[(i < 0 ? 0 : i) % PROJ_COLORS.length];
+  }
+
+  private paneGoals(): HTMLElement {
+    const p = el("div", "tlt-pane");
+    const head = el("div", "tlt-pageh");
+    const h2 = el("h2", "tlt-pageh-t", T("目标"));
+    head.append(h2);
+    const addBtn = el("button", "tlt-btn pri tlt-goal-add", "＋ " + T("新建目标"));
+    addBtn.onclick = () => new GoalModal(this.app, this.store, undefined, () => this.render()).open();
+    head.appendChild(addBtn);
+    p.appendChild(head);
+
+    if (!this.store.goals.length) {
+      // 空态只留一句话（「＋ 新建目标」标题旁边已经有了，下方不再重复一个框）
+      p.appendChild(el("div", "tlt-goal-hint", T("主线方向：不知道下一步做什么的时候，先来这儿看一眼。")));
+      return p;
+    }
+
+    const wrap = el("div", "tlt-goals");
+    // 目标只是"提醒"：不挂任务、不算进度——一张卡就是一句话（关键词大字 + 名称 + 说明）
+    this.store.goals.forEach((g, i) => {
+      const card = el("div", "tlt-goal");
+      card.setCssProps({ "--tlt-sw": this.goalColor(g.key) });
+      const meta = el("div", "tlt-goal-meta");
+      meta.append(
+        el("span", "tlt-goal-no", String(i + 1).padStart(2, "0")),
+        el("i", "tlt-goal-ml"),
+      );
+      card.appendChild(meta);
+      card.appendChild(el("div", "tlt-goal-k", g.key));
+      if (g.content) card.appendChild(el("p", "tlt-goal-d", g.content));
+
+      const foot = el("div", "tlt-goal-foot");
+      const editBtn = el("button", "tlt-btn tiny", T("编辑"));
+      editBtn.onclick = (ev) => { ev.stopPropagation(); new GoalModal(this.app, this.store, g, () => this.render()).open(); };
+      foot.appendChild(editBtn);
+      card.appendChild(foot);
+      wrap.appendChild(card);
+    });
+    p.appendChild(wrap);
+    return p;
+  }
+
+  /* ---------- 年度盘点（年视图用） ---------- */
+
+  /**
+   * 年度盘点：以这一年为范围，把「做完了多少、哪个月最拼、哪个项目产出最多、
+   * 哪些里程碑拿下了、记了多少」翻一遍。全部由库里的数据现算，不另存。
+   */
+  private yearReview(year: number): HTMLElement {
+    const box = el("div", "tlt-review");
+    const head = el("div", "tlt-pageh");
+    head.append(
+      el("h2", "tlt-pageh-t", T("年度盘点 · {y}", { y: year })),
+      el("p", "tlt-pageh-s", T("以这一年为范围翻一遍：做完了多少、哪个月最拼、哪个项目产出最多。")),
+    );
+    box.appendChild(head);
+
+    const all = this.store.tasks;
+    const dueY = all.filter((t) => t.due && t.due.startsWith(`${year}-`));
+    const doneOf = (t: Task) => (t.done ? (t.doneAt || t.due || "") : "");
+    const doneY = all.filter((t) => t.done && doneOf(t).startsWith(`${year}-`));
+    const rate = dueY.length ? Math.round((dueY.filter((t) => t.done).length / dueY.length) * 100) : 0;
+    const perMonth = Array.from({ length: 12 }, (_, i) =>
+      doneY.filter((t) => doneOf(t).slice(5, 7) === String(i + 1).padStart(2, "0")).length);
+    const maxM = Math.max(1, ...perMonth);
+    const totalDone = perMonth.reduce((a, b) => a + b, 0);
+    const busyI = totalDone ? perMonth.indexOf(Math.max(...perMonth)) : -1;
+    const byProj = new Map<string, number>();
+    doneY.forEach((t) => byProj.set(t.project || T("未归属"), (byProj.get(t.project || T("未归属")) || 0) + 1));
+    const topProj = [...byProj.entries()].sort((a, b) => b[1] - a[1])[0];
+    const msDone = this.store.milestones().filter((m) => m.meta?.done);
+    const logsY = this.store.logs.filter((l) => l.due && l.due.startsWith(`${year}-`)).length;
+    const ideasY = this.store.ideas.filter((i) => (i.at || "").startsWith(`${year}-`)).length;
+
+    const chap = (no: string, cat: string, big: string, desc: string) => {
+      const c = el("div", "tlt-chap");
+      const m = el("div", "tlt-chap-meta");
+      m.append(el("span", "tlt-chap-no", no), el("i", "tlt-chap-ml"), el("span", "tlt-chap-cat", cat));
+      c.appendChild(m);
+      c.appendChild(el("div", "tlt-chap-big", big));
+      c.appendChild(el("p", "tlt-chap-d", desc));
+      return c;
+    };
+    const chaps = el("div", "tlt-chaps");
+    chaps.appendChild(chap("01", T("完成"), T("{n} 件", { n: doneY.length }),
+      dueY.length ? T("这一年到期 {n} 条，完成率 {p}%", { n: dueY.length, p: rate }) : T("这一年还没有到期的任务")));
+    chaps.appendChild(chap("02", T("最拼的月"), busyI >= 0 ? T("{m} 月", { m: busyI + 1 }) : "—",
+      busyI >= 0 ? T("这个月完成了 {n} 件", { n: perMonth[busyI] }) : T("还没有完成的任务")));
+    chaps.appendChild(chap("03", T("产出最多"), topProj ? topProj[0] : "—",
+      topProj ? T("这个项目完成了 {n} 件", { n: topProj[1] }) : T("暂无")));
+    chaps.appendChild(chap("04", T("里程碑"), T("{a}/{b}", { a: msDone.length, b: this.store.milestones().length }),
+      msDone.length ? T("拿下：{names}", { names: msDone.slice(0, 3).map((m) => m.name).join(" · ") }) : T("还没有标完成的里程碑")));
+    chaps.appendChild(chap("05", T("记录与随想"), T("{n} 条", { n: logsY }),
+      T("日历上记了 {a} 条记录 · 随手记写了 {b} 条", { a: logsY, b: ideasY })));
+    box.appendChild(chaps);
+
+    // 按月完成（12 根小柱，最拼的那根给强调色）
+    const barsBox = el("div", "tlt-rv-barsbox");
+    barsBox.appendChild(el("div", "tlt-rv-h", T("按月完成")));
+    const bars = el("div", "tlt-rv-bars");
+    perMonth.forEach((n, i) => {
+      const col = el("div", "tlt-rv-b" + (i === busyI && n ? " busy" : ""));
+      const bar = el("i");
+      bar.style.height = `${n ? Math.max(6, Math.round((n / maxM) * 100)) : 3}%`;
+      col.append(bar, el("span", "tlt-rv-l", String(i + 1)));
+      col.title = T("{m} 月 · 完成 {n} 件", { m: i + 1, n });
+      bars.appendChild(col);
+    });
+    barsBox.appendChild(bars);
+    box.appendChild(barsBox);
+
+    return box;
   }
 
   /* ---------- 本月 ---------- */
@@ -1906,21 +1928,21 @@ export class WorkbenchView extends ItemView {
 
   /** 两侧栏折叠：写进设置（重开 Obsidian 也记得），然后重画 */
   /** 窄档/手机档：收起来的栏用**抽屉**唤出（不占版面、不挤压主区） */
-  private openDrawer(kind: "side" | "rail") {
+  private openDrawer(kind: "side") {
     const root = this.contentEl;
     root.querySelector(".tlt-shade")?.remove();
     root.querySelector(".tlt-drawer")?.remove();
     const shade = el("div", "tlt-shade");
-    const panel = el("div", "tlt-drawer" + (kind === "rail" ? " right" : ""));
+    const panel = el("div", "tlt-drawer");
     const head = el("div", "tlt-drawer-h");
-    head.appendChild(el("b", "", kind === "side" ? T("项目与列表") : T("消息")));
+    head.appendChild(el("b", "", T("项目与列表")));
     const x = el("button", "tlt-drawer-x");
     svgIcon(x, "close", 14);
     x.title = T("关闭");
     head.appendChild(x);
     panel.appendChild(head);
     const body = el("div", "tlt-drawer-b");
-    body.appendChild(kind === "side" ? this.sidebar(true) : this.rail(true));
+
     panel.appendChild(body);
     const close = () => { shade.remove(); panel.remove(); };
     x.onclick = close;
@@ -1992,7 +2014,6 @@ export class WorkbenchView extends ItemView {
     this.staffOnly = (opts.staffOnly || null) as typeof this.staffOnly;
     if (opts.proj !== undefined) {
       this.proj = opts.proj;
-      this.plugin.setActiveProject(this.proj);        // 两边同步，但不再回调渲染（setActiveProject 只画面板）
     }
     await this.render();
   }
@@ -2397,7 +2418,7 @@ export class WorkbenchView extends ItemView {
     const todayBtn = el("button", "tlt-btn", T("回到今天")); todayBtn.dataset.today = "1";
     bar.append(prev, lab, next, todayBtn, el("span", "tlt-spacer"));
     if (this.calView === "d") {
-      bar.appendChild(el("span", "tlt-dhint", T("{a} 条记录 · {b} 未排", { a: this.logsOn(sel).length, b: this.unscheduled(sel).length })));
+      bar.appendChild(el("span", "tlt-dhint", T("{a} 条记录 · {b} 条要做的", { a: this.logsOn(sel).length, b: this.unscheduled(sel).length })));
     }
     return bar;
   }
@@ -2635,7 +2656,6 @@ export class WorkbenchView extends ItemView {
     const grid = el("div", "tlt-mgrid");
     const head = el("div", "tlt-mhead");
     for (let i = 0; i < 7; i++) head.appendChild(el("div", "tlt-mhd", weekday((start + i) % 7)));
-    p.appendChild(head);
     monthGrid(this.viewDate, start).forEach((k) => {
       const d = D(k);
       const cell = el("div", "tlt-mcell"
@@ -2669,6 +2689,34 @@ export class WorkbenchView extends ItemView {
       cell.appendChild(list);
       grid.appendChild(cell);
     });
+    // 月视图有两种看法：**日程**（月历网格，默认）与**概览**（读数 / 完成度 / 紧急与人员）。
+    // 并排会把月历挤到周五就没了，所以改成切换；概览跟着当前选中的项目过滤，
+    // 点读数就地切页签（不再需要右侧栏那份视图）。
+    const segRow = el("div", "tlt-msegrow");
+    const segBox = el("div", "tlt-seg tlt-mseg");
+    ([["grid", T("日程")], ["overview", T("概览")]] as const).forEach(([k, label]) => {
+      const b = el("button", "tlt-seg-b" + (this.monthMode === k ? " on" : ""), label);
+      b.dataset.mmode = k;
+      segBox.appendChild(b);
+    });
+    segRow.appendChild(segBox);
+    p.appendChild(segRow);
+
+    if (this.monthMode === "overview") {
+      const ov = el("div", "tlt-mov");
+      const oh = el("div", "tlt-mov-h");
+      oh.append(el("b", "", T("概览")), el("span", "tlt-mov-s", this.proj || T("全部工作")));
+      ov.appendChild(oh);
+      ov.appendChild(buildOverviewBody({
+        store: this.store,
+        proj: this.proj,
+        onJump: (j) => { void this.focusOn({ tab: j.tab, dim: j.dim, quick: j.quick, staffOnly: j.staffOnly }); },
+      }));
+      p.appendChild(ov);
+      return p;
+    }
+
+    p.appendChild(head);       // 星期表头只在「日程」模式挂：概览模式不留月历的任何残影
     p.appendChild(grid);
     return p;
   }
@@ -2742,6 +2790,7 @@ export class WorkbenchView extends ItemView {
     }
     scroll.appendChild(heat);
     p.appendChild(scroll);
+    p.appendChild(this.yearReview(year));
 
     // 窗口放得下就不滚；窄了才会横滚——滚的时候把**当月**带到中间（不是从 1 月开始看）。
     // 注意：回调里现查 DOM——视图可能已经被重画过一轮，闭包里的元素会变成"拆下来的旧节点"。
@@ -2952,96 +3001,6 @@ export class WorkbenchView extends ItemView {
     return p;
   }
 
-  /* ---------- 右栏：消息 ---------- */
-
-  /** 消息中心浮层：外壳负责定位与滑入，内容仍是 rail()（样式一点不动） */
-  private msgsFloat(): HTMLElement {
-    const wrap = el("div", "tlt-msgs-float");
-    const r = this.rail(true);
-    // in-drawer 那条规则会藏掉「在独立页打开消息中心」按钮；浮层里两个键都要留（打开独立页 + 收起）
-    r.removeClass("in-drawer");
-    r.addClass("in-float");
-    wrap.appendChild(r);
-    return wrap;
-  }
-
-  /** 关掉消息中心浮层（点 ✕ 或点工作台都会走这里） */
-  private async closeMsgs() {
-    if (!this.msgsOpen) return;
-    this.msgsOpen = false;
-    await this.render();
-  }
-
-  private rail(inDrawer = false): HTMLElement {
-    const r = el("aside", inDrawer ? "tlt-msgs in-drawer" : "tlt-msgs");
-    if (this.railOff && !inDrawer) {
-      r.addClass("off");
-      const reopen = el("button", "tlt-fold-btn");
-      const phone = this.tier === "phone";
-      svgIcon(reopen, phone ? "menu" : "chev-l");
-      reopen.title = phone ? T("打开消息") : T("展开消息栏");
-      reopen.onclick = () => {
-        if (phone) this.openDrawer("rail");
-        else void this.setPanels({ railCollapsed: false });
-      };
-      r.appendChild(reopen);
-      return r;
-    }
-    const head = el("div", "tlt-msgs-h");
-    const unread = this.allMsgs().filter((m) => !m.read_ && m.state !== "ended").length;
-    head.append(el("b", "", T("消息")));
-    const badge = el("span", "tlt-badge", String(unread));
-    head.appendChild(badge);
-    // 只留图标（和左栏头部同一种"标题 + 小图标键"的观感），文字挪进 tooltip
-    const expand = el("button", "tlt-expand-btn");
-    expand.dataset.expand = "1";
-    expand.title = T("在独立页打开消息中心");
-    expand.setAttribute("aria-label", T("在独立页打开消息中心"));
-    const exIco = el("span", "tlt-expand-i"); svgIcon(exIco, "expand", 12);
-    expand.appendChild(exIco);
-    head.appendChild(expand);
-    const fold = el("button", "tlt-fold-btn");
-    svgIcon(fold, "close");
-    fold.title = T("收起消息");
-    fold.dataset.msgsclose = "1";
-    fold.onclick = () => { void this.closeMsgs(); };
-    head.appendChild(fold);
-    r.appendChild(head);
-
-    const list = el("div", "tlt-mtl");
-    // 搜索只作用在工作区（任务/里程碑/随手记），右栏消息永远看全部
-    const items = this.allMsgs().sort((a, b) => a.date.localeCompare(b.date));
-    let last = "";
-    items.forEach((m) => {
-      if (m.date !== last) {
-        const d = D(m.date);
-        list.appendChild(el("div", "tlt-mday" + (m.date === todayISO() ? " today" : ""), `${d.getMonth() + 1}/${d.getDate()} · ${T("周{w}", { w: weekday(d.getDay()) })}`));
-        last = m.date;
-      }
-      const n = el("div", "tlt-mnode" + (m.star ? " star" : "") + (m.read_ ? " read" : "") + (m.state === "ended" ? " ended" : ""));
-      n.dataset.msg = m.id;
-      const dot = el("span", "tlt-nd"); dot.style.background = KIND_COLOR[m.kind];
-      n.appendChild(dot);
-      const nh = el("div", "tlt-nh");
-      nh.append(el("span", "tlt-nm", m.title));
-      if (m.star) { const sk = el("span", "tlt-sk"); svgIcon(sk, "star", 11); nh.appendChild(sk); }
-      n.appendChild(nh);
-      n.appendChild(el("div", "tlt-nm2",
-        `${kindLabel(m.kind)}${m.place ? " · " + m.place : ""}${m.state === "ended" ? T(" · 已结束") : ""}`));
-      list.appendChild(n);
-    });
-    if (!items.length) list.appendChild(el("div", "tlt-empty", T("还没有消息。在 feeds/ 里建一个源，或点 ＋ 发布一条。")));
-    r.appendChild(list);
-
-    const foot = el("div", "tlt-mfoot", T("源 {s} · 消息 {m}", { s: this.store.feeds.length, m: items.length }));
-    r.appendChild(foot);
-    return r;
-  }
-
-  private allMsgs(): (Msg & { read_?: boolean })[] {
-    return this.store.feeds.flatMap((f) => f.items);
-  }
-
   /* ---------- 交互 ---------- */
 
   private bindInputs(root: HTMLElement) {
@@ -3169,11 +3128,9 @@ export class WorkbenchView extends ItemView {
       return hit && this.contentEl.contains(hit) ? hit : null;
     };
 
-    if (pick("[data-msgs]")) { this.msgsOpen = !this.msgsOpen; await this.render(); return; }
-    if (pick("[data-msgsclose]")) { await this.closeMsgs(); return; }
     if (pick("[data-star]")) { this.openSheet(T("星图"), () => this.starMap()); return; }
     const dr = pick("[data-drawer]");
-    if (dr) { this.openDrawer(dr.dataset.drawer === "rail" ? "rail" : "side"); return; }
+    if (dr) { this.openDrawer("side"); return; }
 
     const calgoto = pick("[data-calgoto]");
     if (calgoto) {
@@ -3274,8 +3231,6 @@ export class WorkbenchView extends ItemView {
     const dim = pick("[data-dim]");
     if (dim) { this.taskDim = dim.dataset.dim as TaskDim; await this.render(); return; }
 
-    const rv = pick("[data-rhythm]");
-    if (rv) { this.rhythmView = rv.dataset.rhythm as "bars" | "star" | "lanes"; await this.render(); return; }
 
     const period = pick("[data-period]");
     if (period) { this.period = period.dataset.period as Period; await this.render(); return; }
@@ -3286,7 +3241,7 @@ export class WorkbenchView extends ItemView {
       new ProjectInfoModal(this.app, this.store, name, (info) => {
         void (async () => {
           if (info?.renamed) await this.store.load();      // 改名后重新读盘：置顶/描述按新名字才对得上
-          if (info?.renamed && this.proj === info.from) { this.proj = info.to; this.plugin.setActiveProject(this.proj); }
+          if (info?.renamed && this.proj === info.from) this.proj = info.to;
           await this.render();
         })();
       }).open();
@@ -3296,22 +3251,23 @@ export class WorkbenchView extends ItemView {
     if (proj) {
       const name = proj.dataset.proj ?? "";
       this.proj = this.proj === name ? null : name;
-      this.plugin.setActiveProject(this.proj);
+      // 点项目＝要看这个项目的活：在里程碑/任务视图里就原地筛选，其它视图（日历、人员、
+      // 随手记、目标…）则切到里程碑视图——日历页点了项目却什么都没变，很像"没反应"。
+      if (this.tab !== "ms" && this.tab !== "month") this.tab = "ms";
       await this.render();
       return;
     }
-    if (pick("[data-projclear]")) { this.proj = null; this.plugin.setActiveProject(null); await this.render(); return; }
-
+    if (pick("[data-projclear]")) { this.proj = null; await this.render(); return; }
 
     if (pick("[data-qclear]")) { this.q = ""; await this.render(); return; }
     if (pick("[data-qclear2]")) { this.quick = null; await this.render(); return; }
     if (pick("[data-qclear3]")) { this.staffOnly = null; await this.render(); return; }
-    if (pick("[data-panelopen]")) { void this.plugin.togglePanel(); return; }
+    const mmode = pick("[data-mmode]");
+    if (mmode) { this.monthMode = mmode.dataset.mmode === "overview" ? "overview" : "grid"; await this.render(); return; }
     if (pick("[data-newtask]")) { this.openNewTask(); return; }
 
     if (pick("[data-ideanewmodal]")) { new IdeaModal(this.app, this.store, undefined, () => this.refresh()).open(); return; }
 
-    if (pick("[data-expand]")) { await this.plugin.activateMessages(); return; }
 
     const ck = pick("[data-ck]");
     if (ck) {
@@ -3352,13 +3308,6 @@ export class WorkbenchView extends ItemView {
     if (staff) {
       const s = this.store.staff.find((x) => x.name === staff.dataset.staff);
       if (s) new StaffModal(this.app, this.store, s, () => this.refresh()).open();
-      return;
-    }
-
-    const msg = pick("[data-msg]");
-    if (msg) {
-      const m = this.allMsgs().find((x) => x.id === msg.dataset.msg);
-      if (m) new MsgModal(this.app, this.store, m, () => this.refresh()).open();
       return;
     }
 

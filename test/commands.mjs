@@ -219,20 +219,6 @@ await t("随手记：写进 ideas.md，带 #标签", async () => {
 });
 
 /* ---------------- ⑤c 新建消息 ---------------- */
-await t("新建消息：写进消息源文件", async () => {
-  const { app, store, refresh } = await NEW();
-  void mod.newMessageFlow(app, store, refresh);
-  await flush(30);
-  const modal = document.querySelector(".modal");
-  assert.ok(modal, "应弹出新建消息");
-  const title = modal.querySelector("input.tlt-input-title") || modal.querySelector("input.tlt-input");
-  await typeInto(title, "周五的评审会");
-  clickText(modal, "创建");
-  await flush(90);
-  const files = Object.keys(fps.files).filter((k) => k.startsWith("TLT/feeds/"));
-  const hit = files.find((k) => (fps.files[k] || "").includes("周五的评审会"));
-  assert.ok(hit, `消息应写进某个源：${files.join(", ")}`);
-});
 
 /* ---------------- ⑥ 选择器键盘操作 ---------------- */
 await t("选择器：打字过滤 + ↑↓ + 回车选中", async () => {
@@ -256,24 +242,31 @@ await t("选择器：打字过滤 + ↑↓ + 回车选中", async () => {
 });
 
 /* ---------------- ⑦ 命令都注册上了 ---------------- */
-await t("插件注册了八个快捷命令 + 一个总入口", async () => {
+await t("插件注册了快捷命令 + 一个总入口（消息相关命令已移除）", async () => {
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   assert.ok(/^\d+\.\d+\.\d+$/.test(manifest.version), `版本号要像 x.y.z，实际 ${manifest.version}`);
   assert.ok(Number(manifest.version.split(".")[1]) <= 20, `次版本号看着不对：${manifest.version}`);
   const src = readFileSync(join(root, "src/main.ts"), "utf8");
-  for (const id of ["quick-menu", "new-task", "new-idea", "new-message", "new-project",
+  for (const id of ["quick-menu", "new-task", "new-idea", "new-project",
     "new-milestone", "archive-project", "delete-task"]) {
     assert.ok(src.includes(`this.cmd("${id}"`), `缺少命令 ${id}`);
   }
+  // 消息中心整块移除：这些命令不该再注册
+  for (const gone of ["open-messages", "new-message", "hub-publish", "hub-sync"]) {
+    assert.ok(!src.includes(`this.cmd("${gone}"`), `消息相关命令应已移除：${gone}`);
+  }
 });
 
-await t("总入口列出全部动作（含随手记 / 新建消息）", async () => {
+await t("总入口列出全部动作（消息两项已移除）", async () => {
   const { app, store, refresh } = await NEW();
-  mod.quickMenuFlow(app, store, refresh, { workbench: () => {}, messages: () => {} });
+  mod.quickMenuFlow(app, store, refresh, { workbench: () => {} });
   await flush(30);
   const labels = [...document.querySelectorAll(".tlt-pickrow")].map((r) => r.querySelector(".tlt-pickname")?.textContent || "");
-  for (const want of ["登记任务", "随手记", "新建消息", "新建项目", "新建里程碑", "归档项目", "删除任务"]) {
+  for (const want of ["登记任务", "随手记", "新建项目", "新建里程碑", "归档项目", "删除任务"]) {
     assert.ok(labels.some((l) => l.includes(want)), `总入口缺「${want}」，实际：${labels.join(" / ")}`);
+  }
+  for (const gone of ["新建消息", "打开消息中心"]) {
+    assert.ok(!labels.some((l) => l.includes(gone)), `消息相关动作应已移除：${gone}`);
   }
 });
 
@@ -299,133 +292,19 @@ await t("里程碑重命名：改 ## 标题，任务跟着走；重名/空名不
 });
 
 /* ---------------- 定时任务：关掉就真的不跑 ---------------- */
-await t("定时任务：改成「关闭」后旧定时器被清掉", async () => {
-  const { app, store } = await NEW();
-  const { TLTPlugin } = mod;
-  const plugin = new TLTPlugin(app, { id: "tlt-timeline-things", name: "TLT - Timeline & Tasks", version: "0.7.8" });
-  plugin.app = app; plugin.store = store; plugin.settings = { ...store.settings, autoSyncMin: 15, autoPushMin: 0 };
-
-  const made = [], cleared = [];
-  const origSet = dom.window.setInterval, origClear = dom.window.clearInterval;
-  dom.window.setInterval = (fn, ms) => { const id = 1000 + made.length; made.push({ id, ms }); return id; };
-  dom.window.clearInterval = (id) => { cleared.push(id); };
-  plugin.registerInterval = () => 0;
-  try {
-    plugin.setupTimers();
-    assert.equal(made.length, 1, `sync=15 时应建 1 个定时器，实际 ${made.length}`);
-    assert.equal(made[0].ms, 15 * 60000, "间隔应是 15 分钟");
-    // 用户改成「关闭」
-    plugin.settings.autoSyncMin = 0;
-    plugin.setupTimers();
-    assert.ok(cleared.includes(made[0].id), "旧的同步定时器应被清掉");
-    assert.equal(made.length, 1, "关闭后不该再建新的定时器");
-  } finally {
-    dom.window.setInterval = origSet;
-    dom.window.clearInterval = origClear;
-  }
-});
 
 /* ---------------- 发布 ID / 订阅判定 / 取消发布保名 ---------------- */
-await t("发布 ID：纯 ASCII、同名稳定、跨库不撞", async () => {
-  const { store } = await NEW();
-  store.settings.publisherName = "小王的工作台";
-  const id1 = store.publishIdFor("个人");
-  const id2 = store.publishIdFor("个人");
-  assert.equal(id1, id2, "同一个人同一个名字应得到同一个 ID");
-  assert.ok(/^[A-Za-z0-9._-]+$/.test(id1), `ID 必须是 ASCII，实际：${id1}`);
-  assert.ok(!id1.includes("%"), "ID 里不该有编码字符");
-  assert.ok(id1.length <= 32, `ID 别太长：${id1}`);
 
-  // 另一个人（不同发布者名 / 不同库）发同名源 → ID 不同
-  const { store: other } = await NEW();
-  other.settings.publisherName = "小李的工作台";
-  other.settings.publisherSalt = "zzzz9999";
-  const otherId = other.publishIdFor("个人");
-  assert.notEqual(id1, otherId, "不同人发布同名源，ID 必须不同，否则会互相覆盖");
-});
 
-await t("发布一个中文名的源：文件与 ID 都是干净短 ID", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/部门通知.md"] = `---\ntitle: 部门通知\nowner: me\n---\n\n- 2026-10-20 一条消息\n`;
-  await store.load();
-  const src = store.feeds.find((f) => f.id === "部门通知");
-  assert.ok(src, "夹具里的草稿源应被读到");
-  const r = await store.publishSource(src, { name: "部门通知" });
-  assert.ok(r.ok, "发布应成功");
-  assert.ok(/^[A-Za-z0-9._-]+$/.test(r.id), `ID 应是干净的 ASCII：${r.id}`);
-  assert.ok(fps.files[`TLT/feeds/${r.id}.md`], `文件应改名成 ${r.id}.md，实际有：${Object.keys(fps.files).join(", ")}`);
-  assert.ok(!Object.keys(fps.files).some((k) => k.includes("部门通知")), "中文文件名不该留着");
-});
 
-await t("老的中文 ID：推送前会被换成短 ID（文件一起改名）", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/个人.md"] = `---\ntitle: 个人\npersonal: true\nowner: me\n---\n\n- 2026-10-20 草稿\n`;
-  await store.load();
-  const personal = store.feeds.find((f) => f.personal);
-  const pub = await store.publishSource(personal, { name: "我的动态" });
-  assert.ok(pub.ok);
-  // 模拟"老版本用中文当 ID"的留言：把映射与文件名都改回中文
-  fps.files["TLT/feeds/中文旧ID.md"] = fps.files[`TLT/feeds/${pub.id}.md`];
-  delete fps.files[`TLT/feeds/${pub.id}.md`];
-  store.settings.feedIds = { "个人": "中文旧ID" };
-  await store.load();
-  const feed = store.feeds.find((f) => f.mine);
-  const clean = await store.ensureCleanPublishId(feed);
-  assert.equal(clean.changed, true, "中文 ID 应被识别为需要迁移");
-  assert.ok(/^[A-Za-z0-9._-]+$/.test(clean.id), `迁移后的 ID 要干净：${clean.id}`);
-  assert.ok(fps.files[`TLT/feeds/${clean.id}.md`], "文件应改名到新 ID");
-  assert.ok(!fps.files["TLT/feeds/中文旧ID.md"], "旧的中文文件名应没了");
-});
 
-await t("订阅判定：别人的同名源不算「我自己的」", async () => {
-  const { store } = await NEW();
-  store.settings.feedIds = { "个人": "mine-abc123" };
-  // 别人发的源（ID 不同、名字相同）
-  store.fetchFeedRemote = async () => { throw new Error("这里不该真去抓"); };   // 只测判定
-  const other = await store.subscribeRemote("http://hub/feed?id=someone-else-999", "个人");
-  assert.notEqual(other.reason, "self", "别人发布的同名源不该被当成自己的");
-  // 自己发布的（ID 命中）
-  const mine = await store.subscribeRemote("http://hub/feed?id=mine-abc123", "我的动态");
-  assert.equal(mine.reason, "self", "自己发布的源应被识别出来");
-});
-
-await t("取消发布：保留改名后的名字（不再改回「个人」）", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/个人.md"] = `---\ntitle: 个人\npersonal: true\nowner: me\n---\n\n- 2026-10-20 草稿\n`;
-  await store.load();
-  const personal = store.feeds.find((f) => f.personal);
-  const pub = await store.publishSource(personal, { name: "我的工作动态" });
-  assert.ok(pub.ok);
-  await store.load();
-  const feed = store.feeds.find((f) => f.mine);
-  assert.equal(feed.name, "我的工作动态", "发布后名字是新名字");
-  const back = await store.demoteToPersonal(feed, "个人");
-  assert.equal(back, 0, "应就地回到个人源");
-  await store.load();
-  const home = store.feeds.find((f) => f.personal);
-  assert.ok(home, "应回到个人分组");
-  assert.equal(home.name, "我的工作动态", `取消发布后应保留改名后的名字，实际：${home.name}`);
-});
 
 /* ---------------- 并发读盘不该出现"同一个源两遍" ---------------- */
-await t("并发 load()：源不会出现两份", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/测试.md"] = `---\ntitle: 测试\nowner: me\nmine: true\n---\n\n- 2026-10-26 test\n`;
-  fps.files["TLT/feeds/个人.md"] = `---\ntitle: 个人\npersonal: true\nowner: me\n---\n\n- 2026-10-26 test 2\n`;
-  await store.load();
-  // 模拟真实场景：保存设置 + 文件变动几乎同时触发多次 load
-  await Promise.all([store.load(), store.load(), store.load(), store.load()]);
-  const ids = store.feeds.map((f) => f.id);
-  assert.equal(new Set(ids).size, ids.length, `源出现重复：${ids.join(", ")}`);
-  assert.equal(store.feeds.length, 2, `应恰好 2 个源（测试 + 个人），实际 ${store.feeds.length}：${store.feeds.map((f) => f.id).join(", ")}`);
-  const taskIds = store.tasks.map((t) => `${t.file}#${t.line}`);
-  assert.equal(new Set(taskIds).size, taskIds.length, "任务也不该重复");
-});
 
 await t("并发 load()：第二轮要等第一轮读完，不会交错读盘", async () => {
   const { app, store } = await NEW();
-  fps.files["TLT/feeds/甲.md"] = `---\ntitle: 甲\nowner: me\n---\n\n- 2026-10-26 一\n`;
-  fps.files["TLT/feeds/乙.md"] = `---\ntitle: 乙\nowner: me\n---\n\n- 2026-10-26 二\n`;
+  fps.files["TLT/tasks/甲.md"] = `# 甲\n\n## 一期\n\n- [ ] 甲的活 📅 2026-10-26\n`;
+  fps.files["TLT/tasks/乙.md"] = `# 乙\n\n## 一期\n\n- [ ] 乙的活 📅 2026-10-26\n`;
   await store.load();
 
   // 记录读盘顺序：交错读 → 甲,甲,乙,乙…；排队读 → 甲,乙,甲,乙…（成组）
@@ -444,22 +323,21 @@ await t("并发 load()：第二轮要等第一轮读完，不会交错读盘", a
   const ids = seq.join(",");
   const dupAdj = seq.some((x, i) => i > 0 && seq[i - 1] === x);
   assert.ok(!dupAdj, `两个 load 交错读盘（同一文件连读两次）：${ids}`);
-  assert.equal(store.feeds.filter((f) => f.id === "甲").length, 1, "甲 不该出现两份");
-  assert.equal(store.feeds.filter((f) => f.id === "乙").length, 1, "乙 不该出现两份");
+  assert.equal(store.tasks.filter((t) => t.title === "甲的活").length, 1, "甲的活 不该出现两份");
+  assert.equal(store.tasks.filter((t) => t.title === "乙的活").length, 1, "乙的活 不该出现两份");
 });
 
 await t("并发 load() 时写入不丢：排队执行，最后一次能读到新内容", async () => {
   const { store } = await NEW();
-  fps.files["TLT/feeds/甲.md"] = `---\ntitle: 甲\npersonal: true\nowner: me\n---\n\n- 2026-10-26 一\n`;
+  fps.files["TLT/tasks/甲.md"] = `# 甲\n\n## 一期\n\n- [ ] 旧的活\n`;
   await store.load();
   const p1 = store.load();
-  fps.files["TLT/feeds/甲.md"] = `---\ntitle: 甲\npersonal: true\nowner: me\n---\n\n- 2026-10-26 一\n- 2026-10-26 二\n`;
+  fps.files["TLT/tasks/甲.md"] = `# 甲\n\n## 一期\n\n- [ ] 旧的活\n- [ ] 新的活\n`;
   const p2 = store.load();
   await Promise.all([p1, p2]);
-  const jia = store.feeds.find((f) => f.id === "甲");
-  assert.ok(jia, "没读到 甲 这个源");
-  assert.equal(jia.items.length, 2, `最后一次 load 应读到两条，实际 ${jia.items.length}`);
-  assert.equal(store.feeds.filter((f) => f.id === "甲").length, 1, "源不该变两个");
+  const titles = store.tasks.filter((t) => t.file.endsWith("甲.md")).map((t) => t.title);
+  assert.ok(titles.includes("新的活"), `最后一次 load 应读到新内容，实际 ${titles.join(" / ")}`);
+  assert.equal(titles.filter((x) => x === "新的活").length, 1, "新的活 不该出现两份");
 });
 
 
@@ -624,94 +502,12 @@ await t("项目信息：只改描述（不改名）也能存", async () => {
 });
 
 /* ---------------- 订阅：只拉自己订的那一个源（0.9.10） ---------------- */
-await t("拉取只写自己订阅的源，别人订的不进本库", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/远程-甲.md"] = `---\ntitle: 甲\nremote: http://hub/feed?id=aaa\nown: false\n---\n\n# 甲\n\n`;
-  await store.load();
-  // 现在每个源都直接抓自己的地址：只该请求甲那一个
-  const asked = [];
-  store.fetchFeedRemote = async (url) => {
-    asked.push(url);
-    if (!url.includes("aaa")) throw new Error(`不该请求别人的源：${url}`);
-    return { title: "甲", owner: "小王",
-      items: [{ mid: "a1", date: "2026-10-29", title: "甲的消息", kind: "note" }] };
-  };
-  const r = await store.syncSubscriptions();
-  assert.deepEqual(asked, ["http://hub/feed?id=aaa"], `只该抓自己订阅的地址：${asked.join(",")}`);
-  assert.equal(r.added, 1, `只该写 1 条（自己订的那个），实际 ${r.added}`);
-  assert.ok(/甲的消息/.test(fps.files["TLT/feeds/远程-甲.md"]), "自己订的源应有内容");
-  const leaked = Object.keys(fps.files).filter((k) => /远程-乙/.test(k));
-  assert.equal(leaked.length, 0, `不该为别人订的源建文件：${leaked.join(", ")}`);
-  const leakedMsg = Object.values(fps.files).some((v) => /别人的消息/.test(v));
-  assert.ok(!leakedMsg, "别人订的消息不该出现在本库任何文件里");
-});
 
-await t("没订阅就什么都不拉", async () => {
-  const { store } = await NEW();
-  store.fetchFeedRemote = async () => { throw new Error("不该发请求"); };
-  const r = await store.syncSubscriptions();
-  assert.equal(r.added, 0, "没订阅时不该拉取");
-});
 
-await t("订阅清单存在设置里：订阅后进、退订后出（订阅＝直接抓那个地址）", async () => {
-  const { store } = await NEW();
-  store.settings.subs = [];
-  const asked = [];
-  store.fetchFeedRemote = async (url) => { asked.push(url); return { title: "丙", owner: "小王", items: [] }; };
-  await store.subscribeRemote("http://hub/feed?id=ccc");
-  assert.deepEqual(asked, ["http://hub/feed?id=ccc"], "应该直接抓这个订阅地址本身（不经过同步服务）");
-  assert.deepEqual(store.settings.subs, ["http://hub/feed?id=ccc"], "订阅后应记进设置");
-  await store.forgetSub("http://hub/feed?id=ccc");
-  assert.deepEqual(store.settings.subs, [], "退订后应移除");
-});
 
 /* ---------------- 订阅来的源：只能起别名，不能改发布者的名字 ---------------- */
-await t("订阅别人的源：改名只写本地别名，对方 title 不动", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/远程-部门通知.md"] =
-    `---\ntitle: 部门通知\nremote: http://hub/feed?id=dept-123\nowner: 小王\nown: false\n---\n\n# 部门通知\n\n- 2026-10-26 一条\n`;
-  await store.load();
-  const f = store.feeds.find((x) => x.id === "远程-部门通知");
-  assert.ok(f && f.remote, "夹具里的订阅源应被识别为 remote");
-  const r = await store.renameFeed(f, "部门动态（我看的）");
-  assert.equal(r.alias, true, "订阅源改名应走别名");
-  const text = fps.files["TLT/feeds/远程-部门通知.md"];
-  assert.ok(/^title: 部门通知$/m.test(text), `发布者的 title 不该被改：\n${text}`);
-  assert.ok(/^alias: 部门动态（我看的）$/m.test(text), `应写入本地别名：\n${text}`);
-  await store.load();
-  const after = store.feeds.find((x) => x.id === "远程-部门通知");
-  assert.equal(after.name, "部门动态（我看的）", "界面名用别名");
-  assert.equal(after.remoteTitle, "部门通知", "原名要留着对照");
-});
 
-await t("拉取时：发布者改名不多出一个源，别名也不丢", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/远程-部门通知.md"] =
-    `---\ntitle: 部门通知\nremote: http://hub/feed?id=dept-123\nowner: 小王\nalias: 部门动态\nown: false\n---\n\n# 部门通知\n\n`;
-  await store.load();
-  store.fetchFeedRemote = async () => ({
-    title: "部门通知（新版）", owner: "小王",
-    items: [{ mid: "m1", date: "2026-10-26", title: "一条", kind: "note" }],
-  });
-  await store.syncSubscriptions();
-  await store.load();
-  const feeds = store.feeds.filter((f) => f.remote);
-  assert.equal(feeds.length, 1, `不该多出一个源，实际 ${feeds.length}：${feeds.map((f) => f.id).join(", ")}`);
-  assert.equal(feeds[0].id, "远程-部门通知", "应写回原来那个文件");
-  assert.equal(feeds[0].remoteTitle, "部门通知（新版）", "原名应更新成发布者的新名字");
-  assert.equal(feeds[0].name, "部门动态", "本地别名要保留");
-  assert.equal(feeds[0].items.length, 1, "消息应写进来");
-});
 
-await t("自己的源：改名就是改 title（照旧）", async () => {
-  const { store } = await NEW();
-  fps.files["TLT/feeds/个人.md"] = `---\ntitle: 个人\npersonal: true\nowner: me\n---\n\n- 2026-10-26 草稿\n`;
-  await store.load();
-  const f = store.feeds.find((x) => x.personal);
-  const r = await store.renameFeed(f, "我的草稿本");
-  assert.equal(r.alias, false, "自己的源不该走别名");
-  assert.ok(/^title: 我的草稿本$/m.test(fps.files["TLT/feeds/个人.md"]), "应改 title");
-});
 
 /* ---------------- 市场可检索性（README / manifest 关键词） ---------------- */
 await t("manifest 描述：够短、且带上主要检索词", async () => {

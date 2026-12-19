@@ -56,8 +56,8 @@ EP.createDiv = function (o) { return this.createEl("div", typeof o === "string" 
 EP.createSpan = function (o) { return this.createEl("span", typeof o === "string" ? { cls: o } : o); };
 
 const mod = await import(out);
-const { fps, makeStore, setLanguage, t, WorkbenchView, MessagesView, TLTSettingTab, TLTPlugin,
-  QuickTaskModal, TaskModal, QuickLogModal, IdeaModal, MsgModal, AddStaffModal, StaffModal,
+const { fps, makeStore, setLanguage, t, WorkbenchView, TLTSettingTab, TLTPlugin,
+  QuickTaskModal, TaskModal, QuickLogModal, IdeaModal, AddStaffModal, StaffModal,
   MilestonePeekModal, PromptModal, LogModal, TaskPeekModal } = mod;
 
 const CJK = /[\u4e00-\u9fff\u3000-\u303f]/;
@@ -85,9 +85,6 @@ function englishVault() {
 `;
   fps.files["TLT/crew/Ann.md"] = `---\ntlt: staff\nrole: Engineer\ncapacity: 100\ndays: 5\nskills: [review]\nstatus: active\n---\n`;
   fps.files["TLT/crew/Bob.md"] = `---\ntlt: staff\nrole: Analyst\ncapacity: 80\ndays: 4\n---\n`;
-  fps.files["TLT/feeds/Team.md"] = `---\ntitle: Team\nowner: Chris\n---\n\n- 2026-10-21 Standup [kind:: ask] [place:: Room 3] [star:: true]\n  > all hands\n- 2026-10-22 Offsite [kind:: event] [state:: ended]\n`;
-  fps.files["TLT/feeds/Me.md"] = `---\ntitle: Me\nowner: me\nmine: true\n---\n\n- 2026-10-21 Note to self [kind:: note]\n`;
-  fps.files["TLT/feeds/Personal.md"] = `---\ntitle: Personal\npersonal: true\nowner: me\n---\n\n- 2026-10-20 A draft\n`;
   fps.files["TLT/logs/2026-10.md"] = `# Log\n\n## 2026-10-21\n\n- 09:30–11:00 Wrote the doc [proj:: Alpha]\n  > notes\n`;
   fps.files["TLT/ideas.md"] = `# Ideas\n\n- Turn the script into a tool [type:: tool] [stage:: new] [star:: 2] [at:: 2026-10-20]\n`;
 }
@@ -145,8 +142,8 @@ function firstCjk(el) {
 setLanguage("en");
 
 await t2("命令名（英文）：全部是英文", async () => {
-  const names = ["打开工作台", "打开消息中心（独立页）", "快捷命令…", "登记任务", "随手记", "新建消息",
-    "新建项目", "新建里程碑", "归档项目", "删除任务", "切换明暗", "推送到发布服务", "从拉取服务同步"];
+  const names = ["打开工作台", "快捷命令…", "登记任务", "随手记",
+    "新建项目", "新建里程碑", "归档项目", "删除任务", "切换明暗"];
   for (const key of names) {
     const v = t(key);
     assert.ok(!CJK.test(v), `命令「${key}」没翻译：${v}`);
@@ -156,14 +153,14 @@ await t2("命令名（英文）：全部是英文", async () => {
 await t2("工作台（英文数据）：界面无中文", async () => {
   setLanguage("en");
   englishVault();
-  const { app, store } = await makeStore({ mineFeed: "Me" });
+  const { app, store } = await makeStore();
   const view = new WorkbenchView({ app }, { app, store, settings: store.settings, isLight: () => true, toggleTheme: () => {}, activateWorkbench: async () => {}, activateMessages: async () => {}, vaultName: () => "测试库", hubState: () => ({ publish: "", sync: "", syncMin: 0, pushMin: 0, lastSync: "", lastResult: "", lastError: "" }), setHubState: () => {} });
   view.containerEl = document.createElement("div");
   view.contentEl = document.createElement("div");
   view.containerEl.appendChild(view.contentEl);
   document.body.appendChild(view.containerEl);
   await view.onOpen();
-  const tabs = ["today", "month", "ms", "staff", "ideas", "draw"];
+  const tabs = ["today", "month", "ms", "goals", "staff", "ideas", "draw"];
   for (const tab of tabs) {
     view.tab = tab;
     await view.render();
@@ -172,21 +169,6 @@ await t2("工作台（英文数据）：界面无中文", async () => {
   }
 });
 
-await t2("消息中心（英文数据）：界面无中文", async () => {
-  setLanguage("en");
-  englishVault();
-  const { app, store } = await makeStore({ mineFeed: "Me" });
-  delete fps.files["TLT/feeds/个人.md"];      // 自动补的个人源，文件名本身是中文（数据，不算漏翻）
-  await store.load();
-  const view = new MessagesView({ app }, { app, store, settings: store.settings, isLight: () => true, toggleTheme: () => {}, activateWorkbench: async () => {}, activateMessages: async () => {}, hubState: () => ({ publish: "", sync: "", syncMin: 0, pushMin: 0, lastSync: "", lastResult: "", lastError: "" }), setHubState: () => {} });
-  view.containerEl = document.createElement("div");
-  view.contentEl = document.createElement("div");
-  view.containerEl.appendChild(view.contentEl);
-  document.body.appendChild(view.containerEl);
-  await view.onOpen();
-  const bad = firstCjk(view.containerEl);
-  assert.ok(!bad, `消息中心还有中文：${bad}`);
-});
 
 await t2("设置页（英文）：标题与描述无中文", async () => {
   setLanguage("en");
@@ -208,14 +190,11 @@ await t2("弹窗（英文）：按钮与说明无中文", async () => {
   setLanguage("en");
   englishVault();
   const { app, store } = await makeStore({ mineFeed: "Me" });
-  delete fps.files["TLT/feeds/个人.md"];
   await store.load();
   const task = store.tasks[0];
   const staff = store.staff[0];
   const log = store.logs[0];
   const idea = store.ideas[0];
-  const live = store.feeds.find((f) => f.items.length);
-  const msg = live.items[0];
   const cases = [
     ["新任务", () => new QuickTaskModal(app, store, () => {}).open()],
     ["任务详情", () => new TaskModal(app, store, task, () => {}).open()],
@@ -223,15 +202,12 @@ await t2("弹窗（英文）：按钮与说明无中文", async () => {
     ["改记录", () => new LogModal(app, store, log, () => {}).open()],
     ["随手记", () => new IdeaModal(app, store, undefined, () => {}).open()],
     ["改随手记", () => new IdeaModal(app, store, idea, () => {}).open()],
-    ["消息", () => new MsgModal(app, store, msg, () => {}).open()],
     ["人员档案", () => new StaffModal(app, store, staff, () => {}).open()],
     ["添加成员", () => new AddStaffModal(app, store, () => {}).open()],
     ["里程碑", () => new MilestonePeekModal(app, store, store.milestones()[0], () => {}).open()],
     ["任务速览", () => new TaskPeekModal(app, store, task, () => {}).open()],
     ["输入框", () => new PromptModal(app, "New project", "Name", () => {}).open()],
   ];
-  const liveEnded = store.feeds.flatMap((f) => f.items).find((x) => x.state === "ended");
-  cases.push(["消息详情（结束态）", () => new MsgModal(app, store, liveEnded, () => {}).open()]);
   for (const [label, open] of cases) {
     document.body.innerHTML = "";
     try { open(); } catch (e) { throw new Error(`${label}：打开就抛错 ${e.message}`); }

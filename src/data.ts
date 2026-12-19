@@ -151,33 +151,6 @@ export interface Staff {
   skills: string[]; status: "active" | "leave" | "left"; note: string; color: string;
 }
 
-export interface Msg {
-  id: string; feed: string; date: string; title: string; kind: "ask" | "event" | "risk" | "note";
-  place: string; who: string[]; pin: string; star: boolean;
-  state: "live" | "ended";
-  /** 截止时间（可空 = 长期有效） */
-  until: string;
-  /** 结束发布时间：点「结束这条」时自动补，恢复时去掉 */
-  ended: string;
-  body: string;
-  /** 5W 里剩下的两个：为什么（缘由/背景）与主题标签 */
-  why: string; tags: string[];
-  /** 已读只在本次会话内，不写回文件 */
-  read_?: boolean;
-}
-
-export interface Feed {
-  id: string; file: string;
-  /** 界面显示用：有本地别名就用别名，否则用（发布者给的）名字 */
-  name: string;
-  desc: string; cadence: string;
-  owner: string; mine: boolean; items: Msg[]; remote?: string; personal?: boolean; hub?: string;
-  /** 订阅别人的源时：只改自己看到的叫法，不动对方的名称 */
-  alias?: string;
-  /** 发布者给的原始名称（本地有别名时用来对照显示） */
-  remoteTitle?: string;
-}
-
 export interface Idea {
   id: string; file: string; line: number; title: string; body: string;
   type: string; stage: string; star: number; at: string; src: string; tags: string[];
@@ -400,54 +373,6 @@ export function parseStaff(name: string, file: string, fm: Record<string, unknow
   };
 }
 
-/* ---------------- 消息源 ---------------- */
-
-/** 解析一条消息行：- 2026-10-21 标题 [kind:: ask] [place:: 会议室] [pin:: 里程碑] [star:: true] */
-/** 消息的"内容键"（日期+标题+类型）：订阅同步时用它认"这条还在不在"，不受 mid 变化影响 */
-export function msgKeyOf(date: string, title: string, kind: string): string {
-  return `${date}|${title.trim()}|${kind || "note"}`;
-}
-
-export function parseMsgLine(line: string, feedId: string, bodyLines: string[]): Msg | null {
-  const m = /^\s*[-*+]\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.+)$/.exec(line);
-  if (!m) return null;
-  const f = fields(m[2]);
-  const title = stripFields(m[2]).trim();
-  if (!title) return null;
-  return {
-    id: f["mid"] || `${feedId}#${title.slice(0, 12)}`,
-    feed: feedId,
-    date: m[1] || f["date"] || todayISO(),
-    title,
-    kind: ((f["kind"] as Msg["kind"]) || "note"),
-    place: f["place"] || "",
-    who: links(f["who"] || ""),
-    pin: f["pin"] || "",
-    star: f["star"] === "true",
-    state: (f["state"] as Msg["state"]) || "live",
-    until: f["until"] || "",
-    ended: f["ended"] || "",
-    body: bodyLines.join("\n").replace(/^\s*>\s?/gm, "").trim(),
-    why: f["why"] || "",
-    tags: (f["tags"] || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean),
-  };
-}
-
-export function newMsgLine(m: Partial<Msg> & { title: string }): string {
-  let s = `- ${m.date || todayISO()} ${m.title}`;
-  if (m.kind && m.kind !== "note") s += ` [kind:: ${m.kind}]`;
-  if (m.place) s += ` [place:: ${m.place}]`;
-  if (m.pin) s += ` [pin:: ${m.pin}]`;
-  if (m.star) s += ` [star:: true]`;
-  if (m.until) s += ` [until:: ${m.until}]`;
-  if (m.ended) s += ` [ended:: ${m.ended}]`;
-  if (m.who && m.who.length) s += ` [who:: ${m.who.map((o) => `[[${o}]]`).join(", ")}]`;
-  if (m.why) s += ` [why:: ${m.why}]`;
-  if (m.tags && m.tags.length) s += ` [tags:: ${m.tags.join(", ")}]`;
-  if (m.state === "ended") s += ` [state:: ended]`;
-  return s;
-}
-
 /* ---------------- 记录 / 时间块 ---------------- */
 
 /**
@@ -525,13 +450,6 @@ export function parseIdeaLine(line: string, file: string, idx: number, body: str
   };
 }
 
-/** 用户可能粘贴 `@url:\`http://...\`` / `url: ...` / `<...>`，统一清洗 */
-export function cleanFeedUrl(raw: string): string {
-  return String(raw).trim()
-    .replace(/^@url\s*[:：]\s*/i, "")
-    .replace(/^url\s*[:：]\s*/i, "")
-    .replace(/^[<`"'\s]+|[>`"'\s]+$/g, "");
-}
 
 /** 任务标题里的快捷语法：明天 / 周五 / 10/25 / !! / #里程碑 */
 export function parseQuick(text: string) {
@@ -560,6 +478,43 @@ export function parseQuick(text: string) {
     t = t.replace(md[0], "").trim();
   }
   return { title: t || "未命名任务", due, pri, milestone };
+}
+
+/* ---------------- 目标（方向） ---------------- */
+
+/**
+ * 一个目标＝一个方向（"今年要做的三件事"）：一行一个，写在 TLT/goals.md。
+ * 行格式：`- infra 把地基和平台打牢` —— 第一个词是**关键词**（卡片上的大字），后面那截是**内容**。
+ * 目标只用来提醒（不挂任务、不算进度），所以没有别的字段。
+ */
+export interface Goal {
+  key: string;
+  /** 关键词后面那段内容（一句话） */
+  content: string;
+  file: string;
+  line: number;
+  id: string;
+}
+
+/** 把内容清洗成能写进一行的形式：换行折成空格；`[` `]` 换成全角，免得被行内字段解析吃掉 */
+export function cleanGoalContent(s: string): string {
+  return String(s || "").replace(/[\r\n]+/g, " ").replace(/\[/g, "［").replace(/\]/g, "］").replace(/\s{2,}/g, " ").trim();
+}
+
+export function parseGoalLine(line: string, file: string, lineNo: number): Goal | null {
+  if (!/^\s*[-*+]\s+/.test(line)) return null;
+  const body = stripFields(line).replace(/^\s*[-*+]\s+/, "").replace(/\s{2,}/g, " ").trim();
+  if (!body) return null;
+  const m = /^([^\s·:：]+)\s*[·:：]?\s*(.*)$/.exec(body);
+  const key = (m ? m[1] : body).trim();
+  const content = (m ? m[2] : "").trim();
+  if (!key) return null;
+  return { key, content, file, line: lineNo, id: `${file}#${lineNo}` };
+}
+
+export function newGoalLine(g: { key: string; content?: string }): string {
+  const c = cleanGoalContent(g.content || "");
+  return `- ${g.key.trim()}${c ? ` ${c}` : ""}`;
 }
 
 /* ---------------- 想法语法 ---------------- */

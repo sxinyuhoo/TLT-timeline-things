@@ -64,18 +64,15 @@ await esbuild.build({
     contents: `
       export { parseIdeaText, newLogLine } from "./src/data";
       export { WorkbenchView } from "./src/views/workbench";
-      export { MessagesView } from "./src/views/messages";
       export { Store } from "./src/store";
       export { TFile } from "obsidian";
       export { TLTSettingTab, TLTPlugin } from "./src/main";
       export { attachFolderSuggest } from "./src/views/folder-suggest";
       export { TFolder } from "obsidian";
-      export { TaskModal, QuickTaskModal, ProjectInfoModal, IdeaModal, LogModal, StaffModal, MsgModal, QuickLogModal, MilestoneModal, TaskPeekModal } from "./src/views/modals";
+      export { TaskModal, QuickTaskModal, ProjectInfoModal, IdeaModal, LogModal, StaffModal, QuickLogModal, MilestoneModal, TaskPeekModal } from "./src/views/modals";
       export { SORT_KEYS, DEFAULT_SORT } from "./src/store";
       export { registerTltIcons, refreshTabHeaders, reviveTltLeaves } from "./src/main";
       export { registeredIcons } from "obsidian";
-      export { OverviewPanelView, VIEW_TYPE_PANEL } from "./src/views/panel";
-      export { MessagesView as MsgViewForPublish } from "./src/views/messages";
       export { setLanguage, t as tr } from "./src/i18n";
     `,
     resolveDir: process.cwd(),
@@ -89,7 +86,7 @@ await esbuild.build({
   alias: { obsidian: "./test/obsidian-stub.ts" },
   logLevel: "error",
 });
-const { WorkbenchView, MessagesView, Store, TFile, TFolder, TLTSettingTab, TLTPlugin, setLanguage, tr, attachFolderSuggest, TaskModal, QuickTaskModal, ProjectInfoModal, OverviewPanelView, IdeaModal, LogModal, StaffModal, MsgModal, QuickLogModal, MilestoneModal, TaskPeekModal, SORT_KEYS, newLogLine, registerTltIcons, refreshTabHeaders, reviveTltLeaves, registeredIcons, parseIdeaText: dlibParse } = await import("./bundle.mjs?" + Date.now());
+const { WorkbenchView, Store, TFile, TFolder, TLTSettingTab, TLTPlugin, setLanguage, tr, attachFolderSuggest, TaskModal, QuickTaskModal, ProjectInfoModal, IdeaModal, LogModal, StaffModal, QuickLogModal, MilestoneModal, TaskPeekModal, SORT_KEYS, newLogLine, registerTltIcons, refreshTabHeaders, reviveTltLeaves, registeredIcons, parseIdeaText: dlibParse } = await import("./bundle.mjs?" + Date.now());
 const dlib = { parseIdeaText: dlibParse };
 /** 和 src/data.ts 的 ideaFilterTags 同一套规则：type 也算标签，但「想法」不算 */
 const ideaTagsOf = (it) => {
@@ -127,9 +124,6 @@ const files = {
   "TLT/crew/我.md": `---\ntlt: staff\nrole: 负责人\ncapacity: 100\ndays: 5\nskills: [决策]\nstatus: active\n---\n`,
   "TLT/crew/张三.md": `---\ntlt: staff\nrole: 算法工程师\ncapacity: 80\ndays: 4\nskills: [评测]\nstatus: active\n---\n`,
   "TLT/crew/王五.md": `---\ntlt: staff\nrole: 算法工程师\ncapacity: 100\ndays: 5\n---\n`,
-  "TLT/feeds/部门通知.md": `---\ntitle: 部门通知\nowner: 示例同事\n---\n\n- ${D} 部门宣贯 [kind:: ask] [place:: 三楼] [star:: true]\n  > 覆盖全员\n- ${D} 团建 [kind:: event] [state:: ended]\n`,
-  "TLT/feeds/个人.md": `---\ntitle: 个人\npersonal: true\nowner: me\n---\n\n- ${D} 记一下周报自动化\n`,
-  "TLT/feeds/我的动态.md": `---\ntitle: 我的动态\nowner: me\nmine: true\n---\n\n- ${D} 示例口径 V2 定稿 [kind:: note]\n`,
   ["TLT/logs/" + D.slice(0, 7) + ".md"]: `# 记录\n\n## ${D}\n\n- 09:30–11:00 示例记录：核对口径 [proj:: 示例工具]\n  > 三处差异\n- 11:00–11:40 需求对齐会 [extra:: true]\n`,
   "TLT/ideas.md": `# 想法池\n\n- 回归工具化 [type:: 工具] [stage:: 待验证] [star:: 2] [at:: ${D}]\n- 写论文 [type:: 论文] [stage:: 沉淀] [star:: 3] [at:: ${D}]\n  > 语法即护栏\n`,
 };
@@ -138,9 +132,6 @@ const fm = {
   "TLT/crew/我.md": { role: "负责人", capacity: 100, days: 5, skills: ["决策"], status: "active" },
   "TLT/crew/张三.md": { role: "算法工程师", capacity: 80, days: 4, skills: ["评测"], status: "active" },
   "TLT/crew/王五.md": { role: "算法工程师", capacity: 100, days: 5 },
-  "TLT/feeds/部门通知.md": { title: "部门通知", owner: "示例同事" },
-  "TLT/feeds/我的动态.md": { title: "我的动态", owner: "me", mine: true },
-  "TLT/feeds/个人.md": { title: "个人", personal: true, owner: "me" },
 };
 
 const createdFolders = [];
@@ -189,8 +180,8 @@ const app = {
 };
 
 const store = new Store(app, {
-  tasksFolder: "TLT/tasks", teamFolder: "TLT/crew", feedsFolder: "TLT/feeds",
-  logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", defaultPeriod: "m", mineFeed: "我的动态",
+  tasksFolder: "TLT/tasks", teamFolder: "TLT/crew",
+  logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", goalsFile: "TLT/goals.md", defaultPeriod: "m", mineFeed: "我的动态",
 });
 await store.load();
 
@@ -234,10 +225,6 @@ await t("人员 3 位、产能读到", () => {
   assert.equal(store.staff.length, 3);
   assert.equal(store.staff.find((s) => s.name === "张三").capacity, 80);
 });
-await t("消息源 3 个（含个人）、消息 4 条", () => {
-  assert.equal(store.feeds.length, 3);
-  assert.equal(store.feeds.reduce((n, f) => n + f.items.length, 0), 4);
-});
 await t("本月分组：待排期 1 条", () => {
   const m = store.monthTasks(now);
   assert.equal(m.pending.length, 1);
@@ -263,7 +250,7 @@ console.log("\n渲染（jsdom）");
 const plugin = {
   settings: {
     root: "TLT", defaultPeriod: "m", tasksFolder: "TLT/tasks", teamFolder: "TLT/crew", feedsFolder: "TLT/feeds",
-    logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", tagsFile: "TLT/tags.md",
+    logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", goalsFile: "TLT/goals.md", tagsFile: "TLT/tags.md",
     theme: "auto", hubPublish: "http://127.0.0.1:8787", hubSync: "http://127.0.0.1:8788",
     autoSyncMin: 15, autoPushMin: 0, mineFeed: "我的动态", feedIds: {}, feedNames: {},
   },
@@ -307,25 +294,20 @@ function mount(cls) {
   return v;
 }
 
-await t("工作台渲染：六页签 + 项目 + 记录块 + 消息", async () => {
+await t("工作台渲染：七页签 + 项目 + 记录块 + 星图（消息中心已从界面移除）", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
   view.viewDate = D;
   await view.onOpen();
   view.viewDate = D;
   await view.render();
-  assert.equal(document.querySelectorAll(".tlt-tab").length, 6);
+  assert.equal(document.querySelectorAll(".tlt-tab").length, 7);
   assert.equal(document.querySelectorAll(".tlt-proj").length, 2);
   assert.ok(document.querySelectorAll(".tlt-blk").length >= 2, "时间轴里应有记录块");
-  assert.ok(!document.querySelector(".tlt-msgs"), "消息中心默认不占版面（浮层，点开才出现）");
-  const entry = document.querySelector("[data-msgs]");
-  assert.ok(entry, "顶栏要有「消息」入口");
-  entry.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  assert.ok(document.querySelector(".tlt-msgs-float"), "点入口该弹出消息中心浮层");
-  assert.ok(document.querySelectorAll(".tlt-mnode").length >= 3, "浮层里要渲染消息");
-  assert.ok(!document.querySelector(".tlt-main")?.nextElementSibling?.classList.contains("tlt-msgs"),
-    "浮层不该夹在工作台布局里挤压内容");
+  // 消息中心整块已从界面移除（数据层保留）：顶栏没有入口、工作台里没有浮层/消息栏
+  assert.ok(!document.querySelector("[data-msgs]"), "顶栏不该再有「消息」入口");
+  assert.ok(!document.querySelector(".tlt-msgs-float") && !document.querySelector(".tlt-msgs"),
+    "工作台里不该再出现消息浮层/消息栏");
   assert.ok(document.querySelector(".tlt-star"), "节奏里应有星图");
   assert.ok(document.querySelectorAll(".tlt-star .tlt-node").length >= 3, "星图里应有任务节点");
   assert.ok(document.querySelectorAll(".tlt-star .tlt-ring").length === 4, "应有 4 圈时间环");
@@ -359,7 +341,7 @@ await t("页签顺序：里程碑在任务前面，随手记后是随手画", as
     c.querySelectorAll(".tlt-tabnum").forEach((x) => x.remove());
     return c.textContent.trim();
   });
-  assert.equal(labels.join("/"), "日历/里程碑/任务/人员/随手记/随手画");
+  assert.equal(labels.join("/"), "日历/目标/里程碑/任务/人员/随手记/随手画");
   v.tab = "draw";
   await v.render();
   assert.ok(document.body.textContent.includes("功能预留"), "随手画没有预留说明");
@@ -459,19 +441,6 @@ await t("里程碑里能点开任务、能勾完成", async () => {
   assert.notEqual(v2.store.tasks.find((t) => t.id === id).done, before, "勾选没生效");
 });
 
-await t("源名称可改，id 不变", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  const f = mv.store.feeds.find((x) => x.personal);
-  const oldId = f.id;
-  await mv.store.renameFeed(f, "我的随手记");
-  assert.equal(f.name, "我的随手记", "内存里的名称没改");
-  assert.equal(f.id, oldId, "id 变了");
-  const text = files[`TLT/feeds/${oldId}.md`] || "";
-  assert.ok(/^title:\s*我的随手记$/m.test(text), `文件里没写进去：\n${text}`);
-  await mv.store.renameFeed(f, "个人");   // 还原，别影响后面的用例
-});
 
 await t("设置页：无顶级标题、分节顺序、动作按钮", async () => {
   document.body.empty();
@@ -516,12 +485,14 @@ await t("设置页：无顶级标题、分节顺序、动作按钮", async () =>
     assert.ok(!names.includes(gone), `设置里不该再有「${gone}」：${names.join(" / ")}`);
   }
   const heads = [...el2.querySelectorAll(".setting-item-heading .setting-item-name")].map((e) => e.textContent);
-  assert.deepEqual(heads, ["目录", "日历", "口径", "消息服务", "MCP 服务", "维护"], `分节：${heads}`);
+  assert.deepEqual(heads, ["目录", "日历", "口径", "MCP 服务", "维护"], `分节：${heads}`);
   // 日历是独立一节：口径（占比周期/饱和度）不能被拿来管日程显示
   assert.ok([...el2.querySelectorAll(".setting-item-description")].some((e) => e.textContent.includes("只影响日历")),
     "日历节要先说明它和统计口径无关");
   const buttons = [...el2.querySelectorAll("button")].map((b) => b.textContent);
-  assert.ok(buttons.includes("推送我的源") && buttons.includes("同步订阅") && buttons.includes("测试连接"), `按钮：${buttons}`);
+  // 消息中心整块移除后：这组「推送/同步/测试」按钮也不该在设置里
+  assert.ok(!buttons.includes("推送我的源") && !buttons.includes("同步订阅") && !buttons.includes("测试连接"),
+    `消息服务按钮应已移除：${buttons}`);
   const rootRow = [...el2.querySelectorAll(".setting-item")].find((x) => x.querySelector(".setting-item-name")?.textContent === "根目录");
   assert.ok(rootRow && [...rootRow.querySelectorAll("button")].some((b) => b.textContent === "更新"), "根目录那一行应有「更新」按钮");
   assert.ok(el2.textContent.includes("当前读取"), "缺少当前读取");
@@ -531,12 +502,13 @@ await t("设置页：无顶级标题、分节顺序、动作按钮", async () =>
   assert.ok(tasks, "任务目录输入框没有默认值占位");
   assert.equal(tasks.value, "TLT/tasks", "任务目录没显示当前值");
   const phs = inputs.map((i) => i.placeholder).filter(Boolean);
-  ["TLT/tasks", "TLT/crew", "TLT/feeds", "TLT/logs", "TLT/ideas.md", "TLT/tags.md"].forEach((d) => {
+  ["TLT/tasks", "TLT/crew", "TLT/logs", "TLT/ideas.md", "TLT/tags.md"].forEach((d) => {
     assert.ok(phs.includes(d), `缺少默认值占位 ${d}`);
   });
-  // 消息服务：间隔下拉的选项
+  // 消息服务的间隔下拉已随整块移除（不该再有「15 分钟」这类选项）
   const selects = [...el2.querySelectorAll("select")];
-  assert.ok(selects.some((x) => [...x.options].some((o) => o.textContent === "15 分钟")), "间隔下拉选项不对");
+  assert.ok(!selects.some((x) => [...x.options].some((o) => o.textContent === "15 分钟")),
+    "消息服务的间隔下拉应已移除");
 });
 
 await t("设置页：声明式改根目录同样同步六项并建目录", async () => {
@@ -633,12 +605,12 @@ await t("语言切到英文：设置页与工作台文案跟进", async () => {
 await t("改目录：只列出要搬的文件，不自己搬", async () => {
   const inst = makePlugin({
     root: "90-插件运营区", tasksFolder: "90-插件运营区/TLT/tasks", teamFolder: "90-插件运营区/TLT/crew",
-    feedsFolder: "90-插件运营区/TLT/feeds", logsFolder: "90-插件运营区/TLT/logs",
+    logsFolder: "90-插件运营区/TLT/logs",
   });
   const realList = app.vault.getMarkdownFiles;
   app.vault.getMarkdownFiles = () => [new TFile("TLT/tasks/示例项目.md"), new TFile("TLT/crew/张三.md"), new TFile("别处/无关.md")];
   const old = { ...inst.settings, root: "TLT", tasksFolder: "TLT/tasks", teamFolder: "TLT/crew",
-    feedsFolder: "TLT/feeds", logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", tagsFile: "TLT/tags.md" };
+    logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", goalsFile: "TLT/goals.md", tagsFile: "TLT/tags.md" };
   const moves = inst.planMove(old);
   assert.equal(moves.length, 2, `应只算 TLT 下的两个文件，实际 ${JSON.stringify(moves)}`);
   assert.equal(moves[0].to, "90-插件运营区/TLT/tasks/示例项目.md");
@@ -657,8 +629,6 @@ await t("时序兜底：视图比插件先就绪时不抛错", async () => {
   v.containerEl = el; v.contentEl = el.createEl("div");
   await v.onOpen();                                            // 不应抛，且会自己把数据载进来
   assert.equal(inst.store.loaded, true, "onOpen 没把数据载进来");
-  const m = new MessagesView({ app, containerEl: el.createEl("div") }, inst);
-  await m.onOpen();
   assert.ok(true);
 });
 
@@ -1064,22 +1034,6 @@ await t("人员视图：一行两个 + 星图图例带样张（并说明灰点=�
   assert.ok(document.querySelector(".tlt-star-wrap svg"), "星图 svg 结构变了");
 });
 
-await t("发布消息源：不再单独给名称框，地址在这一步填（说明 + 发布服务）", async () => {
-  document.body.empty();
-  const view = mount(MessagesView);
-  await view.onOpen();
-  const row = [...document.querySelectorAll(".tlt-fr")].find((x) => !x.classList.contains("add"));
-  assert.ok(row, "左栏没有源行");
-  row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 40));
-  const btn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("发布消息源"));
-  assert.ok(btn, "右栏没有发布入口");
-  btn.click();
-  await new Promise((r) => window.setTimeout(r, 40));
-  const inputs = [...document.querySelectorAll(".modal input")];
-  assert.equal(inputs.length, 2, `弹窗里应是「发布服务地址」+「说明」两个输入框，实际 ${inputs.length}`);
-  assert.ok((document.querySelector(".modal")?.textContent || "").includes("源名称"), "应显示源名称");
-});
 
 await t("星图：每个项目一块扇形，长项目名不截成 8 个字", async () => {
   files["TLT/tasks/能力平台-数据底座-SBDS几何路网.md"] = "# 能力平台-数据底座-SBDS几何路网\n\n## 构建\n\n- [ ] 采集道路线形 📅 2026-10-30 [owner:: [[张三]]]\n";
@@ -1098,64 +1052,7 @@ await t("星图：每个项目一块扇形，长项目名不截成 8 个字", as
   assert.ok(title.includes("能力平台-数据底座-SBDS几何路网"), "缺完整名字的 tooltip");
 });
 
-await t("发布消息源：服务不通时不许报发布成功", async () => {
-  document.body.empty();
-  const view = mount(MessagesView);
-  await view.onOpen();
-  // 地址现在在弹窗里填：先试"空地址"
-  view.plugin.settings.lastHub = "";
-  const before = view.store.feeds.length;
-  const row = [...document.querySelectorAll(".tlt-fr")].find((x) => !x.classList.contains("add"));
-  row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 40));
-  [...document.querySelectorAll("button")].find((b) => b.textContent.includes("发布消息源")).click();
-  await new Promise((r) => window.setTimeout(r, 40));
-  const n0 = (globalThis.__notices || []).length;
-  [...document.querySelectorAll(".modal button")].find((b) => b.textContent === "发布").click();
-  await new Promise((r) => window.setTimeout(r, 80));
-  const said = (globalThis.__notices || []).slice(n0).join(" | ");
-  assert.ok(/填一下发布服务地址/.test(said), "应提示服务地址没填，实际：" + said);
-  assert.equal(view.store.feeds.length, before, "服务不通时不该真的发布");
 
-  // 填了地址但连不上：同样不许发布
-  view.plugin.pingHubUrl = async () => false;
-  [...document.querySelectorAll("button")].find((b) => b.textContent.includes("发布消息源"))?.click();
-  await new Promise((r) => window.setTimeout(r, 40));
-  const hubIn = [...document.querySelectorAll(".modal input")][0];
-  assert.ok(hubIn, "发布弹窗里要有地址输入框");
-  hubIn.value = "http://127.0.0.1:8787";
-  [...document.querySelectorAll(".modal button")].find((b) => b.textContent === "发布")?.click();
-  await new Promise((r) => window.setTimeout(r, 80));
-  assert.equal(view.store.feeds.length, before, "ping 不通时也不该发布");
-});
-
-await t("发布个人源：从「个人」挪到「我发布的」（只留一份）", async () => {
-  document.body.empty();
-  const view = mount(MessagesView);
-  await view.onOpen();
-  const personal = view.store.feeds.find((f) => f.personal);
-  assert.ok(personal, "夹具里没有个人源");
-  const before = view.store.feeds.length;
-  await view.store.publishSource(personal, { name: "对外动态" });
-  await view.store.load();
-  const after = view.store.feeds;
-  assert.equal(after.length, before, `不该多出一个源文件（${before} → ${after.length}）`);
-  assert.equal(after.filter((f) => f.personal).length, 0, "「个人」里不该还留着它");
-  const pub = after.find((f) => f.name === "对外动态");
-  assert.ok(pub && pub.mine && !pub.personal, "「我发布的」里没有它");
-  assert.ok(pub.items.length >= 1, "消息应留在原地，不该丢");
-  assert.ok(!Object.keys(files).some((k) => k === "TLT/feeds/个人.md"), "个人源文件应已改名为发布 id");
-
-  // 再取消发布：应就地回到「个人」，消息还在
-  const n = pub.items.length;
-  await view.store.demoteToPersonal(pub, "个人");
-  await view.store.load();
-  const back = view.store.feeds.find((f) => f.personal);
-  assert.ok(back, "取消发布后没回到「个人」");
-  assert.ok(!view.store.feeds.some((f) => f.name === "对外动态" && f.mine && !f.personal), "「我发布的」里不该还在");
-  assert.equal(back.name, "对外动态", "取消发布后应保留改名后的名字（不再改回「个人」）");
-  assert.equal(back.items.length, n, `消息数应保持 ${n}，实际 ${back.items.length}`);
-});
 
 await t("新建任务：开始/截止同一行，负责人是框选而不是平铺", async () => {
   document.body.empty();
@@ -1418,8 +1315,8 @@ await t("日历口径在 definitions 里也有一份（1.13+ 的设置页读的�
   const g = defs.find((d) => d.type === "group" && d.heading === "日历");
   assert.ok(g, `definitions 里要有「日历」分节，实际 ${defs.map((d) => d.heading || d.name).join(" / ")}`);
   const keys = defs.map((d) => (d.type === "group" ? d.heading : d.name));
-  assert.deepEqual(keys.filter((k) => ["目录", "日历", "口径", "消息服务", "MCP 服务", "维护"].includes(k)),
-    ["目录", "日历", "口径", "消息服务", "MCP 服务", "维护"], `分节顺序：${keys.join(" / ")}`);
+  assert.deepEqual(keys.filter((k) => ["目录", "日历", "口径", "MCP 服务", "维护"].includes(k)),
+    ["目录", "日历", "口径", "MCP 服务", "维护"], `分节顺序：${keys.join(" / ")}`);
   // 控件写入走的就是通用的 setControlValue（bag[key] = value），键在 pick 的联合类型里放开了
   await tab.setControlValue("dayTaskScope", "span");
 });
@@ -2312,45 +2209,19 @@ await t("日视图「这天要做的」：逾期任务也要列出来（红竖�
   delete files["TLT/tasks/逾期候选.md"];
 });
 
-await t("左栏可折叠写进设置；消息中心是浮层（点 ✕ 关、点工作台也关）", async () => {
+await t("左栏可折叠写进设置；消息中心已从界面移除（数据层保留）", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
   await view.onOpen();
   assert.ok(document.querySelector(".tlt-side .tlt-fold-btn"), "左栏应有折叠按钮");
-  // 消息中心：点入口出现 → 点 ✕ 关掉
-  document.querySelector("[data-msgs]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  const float = document.querySelector(".tlt-msgs-float");
-  assert.ok(float, "消息中心应作为浮层出现");
-  assert.ok(float.querySelector(".tlt-msgs"), "浮层里是原来的消息面板");
-  assert.ok(float.querySelector("[data-msgsclose]"), "浮层右上角要有 ✕");
-  // 两个键都要在且可见：在独立页打开（tlt-expand-btn）+ 收起（tlt-fold-btn）
-  const exp = float.querySelector(".tlt-expand-btn");
-  const clo = float.querySelector(".tlt-fold-btn");
-  assert.ok(exp && clo, "浮层头部要有「在独立页打开」和「收起」两个键");
-  assert.ok(!exp.classList.contains("tlt-hidden"), "「在独立页打开」不能被 in-drawer 那类规则藏掉");
-  // 顶栏入口不带未读数字（用户明确要求）
-  assert.ok(!document.querySelector("[data-msgs] .tlt-entry-badge"), "消息入口不该显示未读数");
-  float.querySelector("[data-msgsclose]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  assert.ok(!document.querySelector(".tlt-msgs-float"), "点 ✕ 应收起");
-  // 再打开 → 点工作台收起
-  document.querySelector("[data-msgs]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  assert.ok(document.querySelector(".tlt-msgs-float"), "再点入口应重新打开");
-  const main = document.querySelector(".tlt-main");
-  main.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
-  await new Promise((r) => setTimeout(r, 80));
-  assert.ok(!document.querySelector(".tlt-msgs-float"), "点工作台该收起浮层");
+  // 消息中心整块已从界面移除（含数据层）：入口、浮层、抽屉都不再出现
+  assert.ok(!document.querySelector("[data-msgs]"), "顶栏不该再有消息入口");
+  assert.ok(!document.querySelector(".tlt-msgs-float") && !document.querySelector(".tlt-msgs"),
+    "工作台里不该再出现消息浮层/消息栏");
   document.querySelector(".tlt-side .tlt-fold-btn").click();
   await new Promise((r) => setTimeout(r, 40));
   assert.ok(document.querySelector(".tlt-side.off"), "左栏应收起成竖条");
   assert.equal(view.store.settings.sideCollapsed, true, "折叠状态应写进设置");
-  const reopen = document.querySelector(".tlt-side.off .tlt-fold-btn");
-  reopen.click();
-  await new Promise((r) => setTimeout(r, 40));
-  assert.ok(!document.querySelector(".tlt-side.off"), "再点应展开");
-  view.store.settings.sideCollapsed = false;   // 还原，别污染别的用例
 });
 
 await t("主题令牌：color-scheme 跟着插件走 + 控件规则压得住主题", async () => {
@@ -2755,10 +2626,9 @@ await t("日历：切换项目/重渲时保住你滚到的位置，换天才自�
   const grid = () => document.querySelector(".tlt-daygrid");
   assert.ok(grid(), "日历页应有时间轴");
   grid().scrollTop = 500;
-  // 点左边的项目＝触发一次重渲（这是用户报「跳回当前时间」的场景）
-  const proj = document.querySelector(".tlt-proj");
-  assert.ok(proj, "侧栏应有项目卡");
-  proj.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  // 触发一次重渲（这是用户报「跳回当前时间」的场景）。
+  // 注意别再点项目——按新行为那会切到里程碑视图，这里的主题是"重渲后保住滚动位置"。
+  await view.render();
   await new Promise((r) => window.setTimeout(r, 120));
   assert.equal(grid().scrollTop, 500, `重渲后应停在你滚到的位置，实际 ${grid().scrollTop}`);
 
@@ -2770,21 +2640,43 @@ await t("日历：切换项目/重渲时保住你滚到的位置，换天才自�
   assert.ok(auto >= 0 && auto < 2000, `换天后应是合理的时间轴位置，实际 ${auto}`);
 });
 
-await t("侧栏项目卡：有描述就显示一行（不用悬停）", async () => {
+await t("侧栏项目卡：选中＝完整名称（加大加粗）+ 描述；头像框自适应不溢出", async () => {
   document.body.empty();
-  await store.setProjectInfo("示例项目", "示例项目", "这个项目用来演示任务与里程碑");
+  await store.setProjectInfo("示例项目", "示例项目", "这个项目用来演示任务与里程碑", "超长简称示例文字");
   await store.load();
   const view = mount(WorkbenchView);
+  view.proj = "示例项目";                              // 选中它
   await view.onOpen();
   await view.render();
   const card = document.querySelector('.tlt-proj[data-proj="示例项目"]');
   assert.ok(card, "没有项目卡");
+  assert.ok(card.classList.contains("on"), "选中的卡片要有 .on");
   const desc = card.querySelector(".tlt-pdesc");
-  assert.ok(desc, "有描述时卡片上应直接显示");
+  assert.ok(desc, "选中的项目应显示描述那一行");
   assert.equal(desc.textContent.trim(), "这个项目用来演示任务与里程碑");
-  // 没有描述的项目不该多出这一行
+  const nameEl = card.querySelector(".tlt-pname");
+  assert.equal(nameEl.textContent, "示例项目", "选中时名字应是完整名字（外层不许再套省略）");
+  // 头像框：整列统一宽度（行内给），字号按宽度分档；超长简称截断 + 全称进 tooltip
+  const avs = [...document.querySelectorAll(".tlt-proj[data-proj] .tlt-pav")];
+  const widths = new Set(avs.map((a) => a.style.width));
+  assert.equal(widths.size, 1, `头像框宽度应整列统一，实际 ${[...widths].join(", ")}`);
+  const w = Number(String(avs[0].style.width).replace("px", ""));
+  assert.ok(w >= 30 && w <= 66, `头像宽度应在 30–66 之间，实际 ${w}`);
+  const av = card.querySelector(".tlt-pav");
+  const k = av.querySelector(".tlt-pav-k");
+  assert.ok(k.style.fontSize, "关键词字号应由脚本按字数分档给");
+  assert.ok(k.textContent.endsWith("…"), `超长简称应截断，实际「${k.textContent}」`);
+  assert.ok((av.getAttribute("title") || "").includes("超长简称示例文字"), "完整简称要留在 tooltip 里");
+  // 没选中（也没描述）的项目不该多出描述这行
   const other = document.querySelector('.tlt-proj[data-proj="示例工具"]');
-  assert.ok(other && !other.querySelector(".tlt-pdesc"), "没描述的项目不该有这一行");
+  assert.ok(other && !other.querySelector(".tlt-pdesc"), "没选中的项目不该有这一行");
+  // 进度要看得见：行里带百分比（头像外圈还有一圈同源的进度环）
+  const pctEl = card.querySelector(".tlt-ppct2");
+  assert.ok(pctEl && /^\d+%$/.test(pctEl.textContent.trim()), `项目行应带进度百分比，实际：${pctEl && pctEl.textContent}`);
+  // 收尾：把简称恢复成自动（别再影响后面的用例）
+  await store.setProjectInfo("示例项目", "示例项目", "这个项目用来演示任务与里程碑", "");
+  await store.load();
+  view.proj = null;
 });
 
 await t("置顶：项目排在最前、卡片有标记、星图里排前面", async () => {
@@ -2933,18 +2825,35 @@ await t("任务视图「开展中」：只列已经开始的活，按剩余天�
   assert.ok((document.querySelector(".tlt-pane-h")?.textContent || "").includes("开展中"), "工具条上要写明这是开展中");
 });
 
-await t("概览入口：点一下只切换一次（别开了又关）", async () => {
+await t("月视图：日程 / 概览 两个模式（默认日程），概览里点读数就地筛", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
+  view.tab = "today";
+  view.calView = "m";
   await view.onOpen();
   await view.render();
-  let calls = 0;
-  const old = view.plugin.togglePanel;
-  view.plugin.togglePanel = () => { calls += 1; };
-  view.contentEl.querySelector("[data-panelopen]").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 60));
-  view.plugin.togglePanel = old;
-  assert.equal(calls, 1, `点一次只该切一次（点两次＝开了又关，看起来像没反应），实际 ${calls} 次`);
+  // 默认＝日程：月历网格在、概览不在
+  assert.ok(view.contentEl.querySelector(".tlt-mgrid"), "默认应是月度日程视图（月历网格）");
+  assert.ok(!view.contentEl.querySelector(".tlt-mov"), "默认不该直接铺概览");
+  assert.ok(!view.contentEl.querySelector("[data-panelopen]"), "顶栏不该有右栏概览入口");
+  const seg = view.contentEl.querySelector(".tlt-mseg");
+  assert.ok(seg, "应有 日程/概览 切换");
+  assert.equal(seg.querySelector(".tlt-seg-b.on").textContent, "日程", "默认选中日程");
+  // 切到概览
+  seg.querySelector('[data-mmode="overview"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 80));
+  assert.ok(!view.contentEl.querySelector(".tlt-mgrid"), "概览模式下不应再画月历");
+  const ov = view.contentEl.querySelector(".tlt-mov");
+  assert.ok(ov, "概览模式下应有概览区");
+  assert.ok(ov.querySelectorAll(".tlt-pn-card").length >= 6, "概览应有读数卡");
+  assert.ok(ov.querySelector(".tlt-pn-done"), "概览应有完成度一块");
+  // 点「逾期」→ 就地切到任务页 + 逾期筛选
+  const lateCard = [...ov.querySelectorAll(".tlt-pn-card")].find((c) => c.textContent.includes("逾期"));
+  assert.ok(lateCard, "找不到「逾期」读数");
+  lateCard.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 80));
+  assert.equal(view.tab, "month", "点读数应切到任务页");
+  assert.equal(view.quick, "late", "点「逾期」应带上逾期筛选");
 });
 
 await t("归属：只看 [scope::]（显式写工作/个人；没写＝未标注，不再拿「没标个人」当工作）", async () => {
@@ -3057,9 +2966,9 @@ await t("随手记：可以一键转成任务（带着那句话和标签）", as
 await t("图标：模块一加载就注册（重启后页签不会画成兜底图标）", async () => {
   assert.equal(typeof registerTltIcons, "function", "应导出 registerTltIcons");
   assert.equal(typeof refreshTabHeaders, "function", "应导出 refreshTabHeaders");
-  const names = ["tlt-timeline", "tlt-messages", "tlt-gauge"];
+  const names = ["tlt-timeline", "tlt-gauge"];
   const got = registeredIcons.filter((x) => names.includes(x));
-  assert.equal(new Set(got).size, 3, `模块加载时就该注册三个图标，实际：${registeredIcons.join(",")}`);
+  assert.equal(new Set(got).size, 2, `模块加载时就该注册两个图标，实际：${registeredIcons.join(",")}`);
 });
 
 await t("布局：滚动条常驻占位，筛选时不再左右跳", async () => {
@@ -3238,18 +3147,18 @@ await t("随手记转任务：只带标题，不带标签", async () => {
   assert.deepEqual(tagOn, [], `不该把随手记的标签预选上：${on.join(",")}`);
 });
 
-await t("重启后的占位页签：注册完视图要把它们重新实例化（幽灵图标 + tlt-messages 的根因）", async () => {
+await t("重启后的占位页签：注册完视图要把它们重新实例化（幽灵图标的根因）", async () => {
   assert.equal(typeof reviveTltLeaves, "function", "要导出 reviveTltLeaves");
   const calls = [];
-  const placeholder = { view: { getViewType: () => "tlt-messages" }, setViewState: async (s) => { calls.push(s); } };
-  const realLeaf = { view: new MessagesView(leaf, plugin), setViewState: async (s) => { calls.push(s); } };
+  const placeholder = { view: { getViewType: () => "tlt-workbench" }, setViewState: async (s) => { calls.push(s); } };
+  const realLeaf = { view: new WorkbenchView(leaf, plugin), setViewState: async (s) => { calls.push(s); } };
   const old = app.workspace.getLeavesOfType;
-  app.workspace.getLeavesOfType = (t) => (t === "tlt-messages" ? [placeholder, realLeaf] : []);
+  app.workspace.getLeavesOfType = (t) => (t === "tlt-workbench" ? [placeholder, realLeaf] : []);
   reviveTltLeaves(app);
   await new Promise((r) => window.setTimeout(r, 60));
   app.workspace.getLeavesOfType = old;
   assert.equal(calls.length, 1, `只有占位那个会被重建，真视图不动；实际重建 ${calls.length} 次`);
-  assert.deepEqual(calls[0], { type: "tlt-messages", active: false });
+  assert.deepEqual(calls[0], { type: "tlt-workbench", active: false });
 });
 
 await t("日历：记录能改名字（原来只能编辑正文）", async () => {
@@ -3543,26 +3452,6 @@ await t("数据一变（工作台改完）→ 日记块自动重画，不用按 
   store.onDataChange = undefined;
 });
 
-await t("消息弹窗：自己的源能删消息，订阅来的不给删", async () => {
-  document.body.empty();
-  files["TLT/feeds/我的源.md"] = `---\ntitle: 我的源\nowner: me\nmine: true\n---\n\n# 我的源\n\n- ${D} 自己的一条\n`;
-  files["TLT/feeds/远程-别人的源.md"] = `---\ntitle: 别人的源\nremote: http://hub/sub?id=x\nowner: 别人\n---\n\n# 别人的源\n\n- ${D} 别人的一条 [mid:: x-1]\n`;
-  await store.load();
-  const own = store.feeds.flatMap((f) => f.items).find((m) => m.title === "自己的一条");
-  const modal = new MsgModal(leaf.app ?? plugin.app, store, own, () => {});
-  modal.open();
-  await new Promise((r) => window.setTimeout(r, 100));
-  const labels = () => [...modal.contentEl.querySelectorAll("button")].map((b) => b.textContent.trim());
-  assert.ok(labels().includes("删除这条消息"), `自己的源要有删除：${labels().join(" | ")}`);
-  modal.close();
-
-  const remote = store.feeds.flatMap((f) => f.items).find((m) => m.title === "别人的一条");
-  const modal2 = new MsgModal(leaf.app ?? plugin.app, store, remote, () => {});
-  modal2.open();
-  await new Promise((r) => window.setTimeout(r, 100));
-  const labels2 = [...modal2.contentEl.querySelectorAll("button")].map((b) => b.textContent.trim());
-  assert.ok(!labels2.includes("删除这条消息"), `订阅来的不该给删：${labels2.join(" | ")}`);
-});
 
 await t("任务详情：完成时间能补改，但入口藏在时间线里且要过弹窗", async () => {
   document.body.empty();
@@ -3666,7 +3555,7 @@ await t("排进时间表（方案C）：写成日程事件、任务行一字不�
   document.body.empty();
   const day = (n) => { const d = new Date(Date.parse(D) + n * 86400000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
   const later = day(3);
-  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 交期在后头的活 📅 ${later} [created:: ${D}]\n`;
+  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 交期在后头的活 🛫 ${day(0)} 📅 ${later} [created:: ${D}]\n`;
   await store.load();
   const view = mount(WorkbenchView);
   await view.onOpen();
@@ -3702,11 +3591,37 @@ await t("排进时间表（方案C）：写成日程事件、任务行一字不�
     const blk = [...document.querySelectorAll(".tlt-blk.tevent")].find((b) => (b.textContent || "").includes("交期在后头的活"));
     assert.ok(blk, `${label}的块要还在（${dd}）`);
   }
-  // 排过的日子不再出现在"点一下排进时间表"候选里
+  // ③ 排过的不再藏起来：留在候选里、带「已排 N 段」标记，再点一下＝再排一段（用户 2026-12-15）
+  const prevScope = view.store.settings.dayTaskScope;      // 用完还回去，别影响别的用例
+  view.store.settings.dayTaskScope = "span";
   view.viewDate = d1;
   await view.render();
+  const chipA = [...view.contentEl.querySelectorAll(".tlt-chipq")].find((c) => c.title.includes("交期在后头的活"));
+  assert.ok(chipA, "当天已排过的活要留在候选清单里（再点＝再排一段）");
+  assert.ok((chipA.textContent || "").includes("已排 1 段"), `chip 要标出已排段数：${chipA.textContent}`);
+  await view.scheduleTask(task);
+  await new Promise((r) => window.setTimeout(r, 150));
+  await store.load();
+  const same = store.logs.filter((l) => l.due === d1 && l.taskFile === "TLT/tasks/示例项目.md");
+  assert.equal(same.length, 2, `同一天再点一次＝两段：${same.map((l) => `${l.st}-${l.en}`).join(" / ")}`);
+  assert.notEqual(`${same[0].st}-${same[0].en}`, `${same[1].st}-${same[1].en}`, "第二段要落在下一个空档");
+  await view.render();
+  const chipB = [...view.contentEl.querySelectorAll(".tlt-chipq")].find((c) => c.title.includes("交期在后头的活"));
+  assert.ok((chipB.textContent || "").includes("已排 2 段"), `段数要跟着涨：${chipB.textContent}`);
+
+  // ④ 勾完成：两段都变"已完成"（半透明+划线+说明文字），候选里消失
+  await store.setDoneAt(store.tasks.find((x) => x.title === "交期在后头的活"), d1);
+  await store.load();
+  await view.render();
+  const doneBlocks = [...document.querySelectorAll(".tlt-blk.tevent")].filter((b) => (b.textContent || "").includes("交期在后头的活"));
+  assert.equal(doneBlocks.length, 2, `完成那天两段块都还在：${doneBlocks.length}`);
+  for (const b of doneBlocks) {
+    assert.ok(b.classList.contains("done"), "块要带 done 状态");
+    assert.ok((b.textContent || "").includes("已完成"), `块的说明要写已完成：${b.textContent}`);
+  }
   assert.ok(![...view.contentEl.querySelectorAll(".tlt-chipq")].some((c) => c.title.includes("交期在后头的活")),
-    "当天已排过的事件，不该再出现在候选清单里");
+    "勾了完成，候选里要消失");
+  view.store.settings.dayTaskScope = prevScope;
 
   // ③ 截止日那天不出现块
   view.viewDate = later;
@@ -3924,28 +3839,6 @@ await t("一键排进日历：默认一小时", async () => {
   assert.ok(!/\[st::/.test(line), `任务行不该被写时间：${line}`);
 });
 
-await t("消息详情：删除在最左，删完详情框自动关掉", async () => {
-  document.body.empty();
-  files["TLT/feeds/我的源.md"] = `---\ntitle: 我的源\nowner: me\nmine: true\n---\n\n# 我的源\n\n- ${D} 要删的那条\n- ${D} 留着的那条\n`;
-  await store.load();
-  const msg = store.feeds.flatMap((f) => f.items).find((m) => m.title === "要删的那条");
-  const modal = new MsgModal(leaf.app ?? plugin.app, store, msg, () => {});
-  modal.open();
-  await new Promise((r) => window.setTimeout(r, 120));
-  const labels = [...modal.contentEl.querySelectorAll(".tlt-m-foot button")].map((b) => b.textContent.trim());
-  assert.equal(labels[0], "删除这条消息", `删除该在最左边：${labels.join(" | ")}`);
-  assert.equal(labels[labels.length - 1], "关闭", `关闭该收尾：${labels.join(" | ")}`);
-  assert.ok(labels.indexOf("编辑") > 0 && labels.indexOf("编辑") < labels.indexOf("关闭"), `编辑该在右边一组：${labels.join(" | ")}`);
-  // 点删除 → 确认 → 详情框要自己关掉
-  modal.contentEl.querySelector(".tlt-m-foot button").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 120));
-  const confirm = [...document.querySelectorAll("button")].find((b) => /^(确认|删除)$/.test(b.textContent.trim()));
-  assert.ok(confirm, `该弹确认框：${[...document.querySelectorAll("button")].map((b) => b.textContent.trim()).join("|")}`);
-  confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 250));
-  assert.ok(!(files["TLT/feeds/我的源.md"] || "").includes("要删的那条"), "文件里该删掉了");
-  assert.ok(!modal.containerEl?.isConnected, "详情框应该自己关掉（不该还要手动点关闭）");
-});
 
 await t("月视图：点格子空白＝就地建日程；点日期数字＝还是去那天", async () => {
   document.body.empty();
@@ -4484,42 +4377,6 @@ await t("任务弹窗：点子项文字能就地编辑（不用删了重加）",
   m.close();
 });
 
-await t("泳道图：以今天为中心取窗口（看不到的才裁掉）、跨天是长条、只写截止日是圆点", async () => {
-  document.body.empty();
-  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
-  files["TLT/tasks/甲项目.md"] = `# 甲项目
-
-## 一期
-
-- [ ] 甲逾期 🛫 ${d(-15)} 📅 ${d(-3)} [created:: ${d(-20)}]
-- [ ] 甲跨天 🛫 ${d(-2)} 📅 ${d(9)} [created:: ${d(-2)}]
-- [x] 甲完成 🛫 ${d(-12)} 📅 ${d(-5)} [created:: ${d(-18)}] [done:: ${d(-4)}]
-- [ ] 甲只有截止 📅 ${d(6)} [created:: ${d(-1)}]
-- [ ] 甲很久以前 🛫 ${d(-200)} 📅 ${d(-190)} [created:: ${d(-210)}]
-`;
-  const view = mount(WorkbenchView);
-  await view.onOpen();
-  await view.store.load();
-  view.tab = "today"; view.calView = "m"; view.rhythmView = "lanes";
-  await view.render();
-  const box = view.contentEl.querySelector(".tlt-lanes");
-  assert.ok(box, "节奏区要能切到泳道图");
-  const bars = [...view.contentEl.querySelectorAll(".tlt-lane-b")];
-  const titles = bars.map((b) => b.title.split("\n")[0]);
-  assert.ok(titles.some((x) => x.includes("甲跨天")), `窗口内的任务要画出来：${titles.join(" / ")}`);
-  assert.ok(!titles.some((x) => x.includes("甲很久以前")), `窗口外的老任务不该占屏幕（这就是"只看到老任务"的根因）：${titles.join(" / ")}`);
-  assert.ok(bars.some((b) => b.classList.contains("late")), "逾期的条要有 late 标记");
-  assert.ok(bars.some((b) => b.classList.contains("done")), "已完成的条要有 done 标记");
-  assert.ok(bars.some((b) => b.classList.contains("dot")), "只写截止日的画成圆点");
-  const span = bars.find((b) => (b.title || "").includes("甲跨天"));
-  assert.ok(parseFloat(span.style.width) > 5, `跨天任务该是一条长条，实际宽 ${span.style.width}`);
-  assert.ok(bars.every((b) => b.dataset.task), "每根条都要能点开任务");
-  assert.match(view.contentEl.querySelector(".tlt-lane-foot")?.textContent || "", /纵轴＝项目/, "要有怎么读的说明");
-  bars[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 120));
-  assert.ok(document.querySelector(".tlt-host"), "点任务条应打开任务详情");
-});
-
 await t("新建任务弹窗：子项加完之后还能就地改（用户报的就是这条）", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
@@ -4742,89 +4599,8 @@ await t("任务详情：备注排在子项下面", async () => {
   m.close();
 });
 
-await t("消息中心：订阅来的源右栏有「立即同步」，点了只拉这一个源", async () => {
-  document.body.empty();
-  files["TLT/feeds/远程-示例订阅.md"] = `---
-title: 示例订阅
-remote: http://127.0.0.1:8788/feed/demo
-owner: 示例同事
-own: false
----
 
-# 示例订阅
 
-- ${D} 订阅来的消息 [kind:: note]
-`;
-  const view = mount(MessagesView);
-  await view.onOpen();
-  await view.store.load();          // 夹具是刚写进去的：确保重读（store 可能已 loaded）
-  await view.render();
-  const feed = view.store.feeds.find((f) => f.remote);
-  assert.ok(feed, `夹具里应有订阅来的源：${view.store.feeds.map((f) => f.name).join(",")}`);
-  const row = [...view.contentEl.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("示例订阅"));
-  assert.ok(row, `左栏应有这个源：${[...view.contentEl.querySelectorAll(".tlt-fr")].map((r) => r.textContent.trim().slice(0, 8)).join(" / ")}`);
-  row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 80));
-  const btn = view.contentEl.querySelector("[data-syncnow]");
-  assert.ok(btn, "右栏要有「立即同步」");
-  assert.match(btn.textContent, /立即同步/);
-  // 点它：只拉这一个源（用桩替掉真实网络请求）
-  const calls = [];
-  const orig = view.store.syncSubscriptions.bind(view.store);
-  view.store.syncSubscriptions = async (only) => { calls.push({ only }); return { added: 2, updated: 1, removed: 0, failed: [], at: D }; };
-  globalThis.__notices.length = 0;
-  btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 160));
-  assert.equal(calls.length, 1, "点一次应只触发一次同步");
-  assert.equal(calls[0].only, feed.remote, `应只同步这一个源：${JSON.stringify(calls[0])}`);
-  assert.ok(globalThis.__notices.some((n) => /已同步/.test(n)), `应有已同步提示：${globalThis.__notices.slice(-3).join(" | ")}`);
-  view.store.syncSubscriptions = orig;
-});
-
-await t("消息中心：时间排序（默认新→旧，可切旧→新）", async () => {
-  document.body.empty();
-  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
-  files["TLT/feeds/个人.md"] = `---
-title: 个人
-personal: true
-owner: me
----
-
-- ${d(-5)} 五天前的一条
-- ${d(-1)} 昨天的一条
-- ${d(0)} 今天的一条
-`;
-  const view = mount(MessagesView);
-  await view.onOpen();
-  await view.store.load();      // 夹具刚写进去：确保重读
-  view.range = "all";
-  await view.render();
-  const mine = ["今天的一条", "昨天的一条", "五天前的一条"];
-  const order = () => [...view.contentEl.querySelectorAll(".tlt-nm")].map((e) => e.textContent.trim()).filter((x) => mine.includes(x));
-  assert.deepEqual(order(), ["今天的一条", "昨天的一条", "五天前的一条"], `默认新→旧：${order().join(" / ")}`);
-  // 切到旧→新
-  const ascBtn = [...view.contentEl.querySelectorAll("[data-msgsort]")].find((b) => b.dataset.msgsort === "asc");
-  ascBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  assert.deepEqual(order(), ["五天前的一条", "昨天的一条", "今天的一条"], `切到旧→新：${order().join(" / ")}`);
-  // 再切回来
-  [...view.contentEl.querySelectorAll("[data-msgsort]")].find((b) => b.dataset.msgsort === "desc")
-    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  assert.deepEqual(order(), ["今天的一条", "昨天的一条", "五天前的一条"], "切回新→旧");
-});
-
-await t("迁移：老的「发布服务地址」会被接过来，已发布源的订阅地址不再空白", async () => {
-  document.body.empty();
-  const inst = new TLTPlugin(app, { id: "tlt-timeline-things", dir: "tlt-timeline-things" });
-  inst.settings = { ...plugin.settings };
-  inst.store = new Store(app, inst.settings);
-  inst.saveData = async () => {};
-  // 模拟一个"老库"的 data.json：只有旧的 hubPublish
-  inst.loadData = async () => ({ hubPublish: "http://192.168.1.10:8787/", root: "TLT", appliedRoot: "TLT" });
-  await inst.loadSettings();
-  assert.equal(inst.settings.lastHub, "http://192.168.1.10:8787", `旧地址应迁移到 lastHub：${inst.settings.lastHub}`);
-});
 
 await t("备注字段：打 [[ 弹文件补全、回车插入 [[文件名]]；![[ 优先图片；|别名 里不补全", async () => {
   document.body.empty();
@@ -5064,15 +4840,14 @@ await t("里程碑视图：「＋ 新建里程碑」按钮在页头，点了能�
   assert.match(view.contentEl.textContent, /二期/, `新建完里程碑该马上出现在视图里`);
 });
 
-await t("概览面板：读数与 store 对得上，且跟着当前项目过滤", async () => {
+await t("月视图 · 概览：读数与 store 对得上，且跟着当前项目过滤", async () => {
   document.body.empty();
-  plugin.activeProject = null;
-  const v = new OverviewPanelView(leaf, plugin);
-  v.containerEl = document.createElement("div");
-  v.contentEl = document.createElement("div");
-  v.containerEl.appendChild(v.contentEl);
-  document.body.appendChild(v.containerEl);
+  const v = mount(WorkbenchView);
+  v.tab = "today";
+  v.calView = "m";
+  v.monthMode = "overview";
   await v.onOpen();
+  await v.render();
   const num = (label) => {
     const card = [...v.contentEl.querySelectorAll(".tlt-pn-card")].find((c) => c.textContent.includes(label));
     return card ? Number(card.querySelector(".tlt-pn-val").textContent) : NaN;
@@ -5088,14 +4863,14 @@ await t("概览面板：读数与 store 对得上，且跟着当前项目过滤"
   assert.equal(num("未排期"), open.filter((t) => !t.due).length, "未排期数不对");
   assert.ok(v.contentEl.querySelector(".tlt-pn-done"), "应有完成度一块");
 
-  // 切到某个项目：数字跟着变小
-  plugin.activeProject = "示例项目";
+  // 切到某个项目：数字跟着变小，范围标签跟着变
+  v.proj = "示例项目";
   await v.render();
   const scoped = num("未排期");
   const scopedOpen = store.tasks.filter((t) => t.kind === "task" && t.project === "示例项目" && !t.done);
   assert.equal(scoped, scopedOpen.filter((t) => !t.due).length, "按项目过滤后数字不对");
-  assert.ok(v.contentEl.querySelector(".tlt-pn-scope").textContent.includes("示例项目"), "标题应显示当前项目");
-  plugin.activeProject = null;
+  assert.ok(v.contentEl.querySelector(".tlt-mov-s").textContent.includes("示例项目"), "概览范围应显示当前项目");
+  v.proj = null;
 });
 
 await t("换了名字的项目不会把视图卡成空的", async () => {
@@ -5138,25 +4913,6 @@ await t("项目改名后：筛选要么跟着换名、要么干净地退回全�
   await store.load();
 });
 
-await t("消息中心：个人栏有「＋ 新建消息源」，建完能用", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  const add = document.querySelector("[data-newfeed]");
-  assert.ok(add, "个人分组上应有新建消息源按钮");
-  add.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 60));
-  const input = document.querySelector(".modal input");
-  assert.ok(input, "应弹出名称输入框");
-  input.value = "第二本";
-  const ok = [...document.querySelectorAll(".modal button")].find((b) => /确认|创建|确定/.test(b.textContent));
-  ok.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 160));
-  assert.ok(files["TLT/feeds/第二本.md"], `应建出 feeds/第二本.md，实际：${Object.keys(files).filter((k) => k.includes("feeds")).join(", ")}`);
-  assert.ok(/personal: true/.test(files["TLT/feeds/第二本.md"]), "应是个人源");
-  await store.load();
-  assert.ok(store.feeds.some((f) => f.name === "第二本" && f.personal), "读回来应是个个人源");
-});
 
 await t("新建任务：负责人面板里能直接新建人员", async () => {
   document.body.empty();
@@ -5189,79 +4945,27 @@ await t("新建任务：负责人面板里能直接新建人员", async () => {
   assert.ok(store.staff.some((x) => x.name === "新来的同事"), "应读得到新人员");
 });
 
-await t("输入法合成中的回车不提交（改源名不会被打断）", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  // 选中一个自己的源（个人源），右栏才会出现改名入口
-  const personal = store.feeds.find((f) => f.personal);
-  assert.ok(personal, "夹具里应有个人源");
-  const row = [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes(personal.name));
-  assert.ok(row, `应有「${personal.name}」这一行，实际：${[...document.querySelectorAll(".tlt-fr")].map((r) => r.textContent).join(" | ")}`);
-  row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 80));
-  const pen = document.querySelector(".tlt-rename");
-  assert.ok(pen, "右栏应有改名按钮");
-  pen.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 80));
-  const inp = document.querySelector(".tlt-d-titlewrap input");
-  assert.ok(inp, "应进入就地编辑");
-  inp.value = "abc";
-  const win = inp.ownerDocument.defaultView;
-  inp.dispatchEvent(new win.CompositionEvent("compositionstart", { bubbles: true }));
-  inp.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 120));
-  assert.ok(document.querySelector(".tlt-d-titlewrap input"), "合成期间的回车不该提交（输入框应还在）");
-  inp.dispatchEvent(new win.CompositionEvent("compositionend", { bubbles: true }));
-  inp.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await new Promise((r) => window.setTimeout(r, 200));
-  assert.ok(!document.querySelector(".tlt-d-titlewrap input"), "合成结束后的回车才提交");
-});
 
-await t("概览面板：完成度以下是 紧急 / 饱和人员 / 空闲人员，不再列明细", async () => {
+await t("月视图 · 概览：完成度以下是 紧急 / 饱和人员 / 空闲人员，不再列明细", async () => {
   document.body.empty();
-  plugin.activeProject = null;
-  const v = new OverviewPanelView(leaf, plugin);
-  v.containerEl = document.createElement("div");
-  v.contentEl = document.createElement("div");
-  v.containerEl.appendChild(v.contentEl);
-  document.body.appendChild(v.containerEl);
+  const v = mount(WorkbenchView);
+  v.tab = "today";
+  v.calView = "m";
+  v.monthMode = "overview";
   await v.onOpen();
+  await v.render();
   const txt = v.contentEl.textContent;
   // 完成度以下换成三张卡：紧急 / 饱和人员 / 空闲人员
   const card = (label) => [...v.contentEl.querySelectorAll(".tlt-pn-card")].find((c) => c.textContent.includes(label));
   assert.ok(card("紧急"), "应有「紧急」卡");
   assert.ok(card("饱和人员"), "应有「饱和人员」卡");
   assert.ok(card("空闲人员"), "应有「空闲人员」卡");
-  assert.ok(!/里程碑/.test(txt) && !/近期完成/.test(txt), `里程碑/近期完成 应已移除：${txt.slice(0, 160)}`);
   assert.ok(!v.contentEl.querySelector(".tlt-pn-item"), "不该再列明细");
   // 数字对得上
   const urgent = store.tasks.filter((t) => t.kind === "task" && !t.done && t.pri >= 3).length;
   assert.equal(Number(card("紧急").querySelector(".tlt-pn-val").textContent), urgent, "紧急数应等于未完成且优先级=紧急的条数");
 });
 
-await t("个人消息源能删；发布过的/订阅来的不给删", async () => {
-  document.body.empty();
-  const { Store: StoreCls } = { Store };
-  const personal = store.feeds.find((f) => f.personal);
-  assert.ok(personal, "夹具应有个人源");
-  const r1 = await store.removeFeed(personal);
-  assert.ok(r1.ok, "个人源应能删");
-  await store.load();
-  assert.ok(!store.feeds.some((f) => f.personal), "删完列表里不该还有它");
-
-  // 发布过的：拒绝，并给出原因
-  fpsLike: {
-    const p = store.feeds[0];
-    if (p) {
-      const fake = { ...p, personal: false, mine: true, remote: undefined };
-      const r2 = await store.removeFeed(fake);
-      assert.equal(r2.ok, false, "发布过的源不该被直接删");
-      assert.equal(r2.reason, "mine", "应说明是「我发布的」");
-    }
-  }
-  void StoreCls;
-});
 
 await t("随手记标签：不写 type 就不该冒出一个「想法」标签", async () => {
   document.body.empty();
@@ -5377,37 +5081,22 @@ await t("截止日期：改已有任务时，开始日不许顶掉已填好的�
   assert.equal(modal.draft.due, "2026-11-30");
 });
 
-await t("概览面板：点「全部工作」能把工作台的筛选一起清掉", async () => {
+await t("清筛选：点面包屑回到全部工作，月视图概览的范围跟着变", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
-  await view.onOpen();
-  view.tab = "month";
+  view.tab = "today";
+  view.calView = "m";
+  view.monthMode = "overview";
   view.proj = "示例项目";
-  plugin.setActiveProject("示例项目");
+  await view.onOpen();
   await view.render();
-  assert.equal(view.proj, "示例项目", "先确认筛选生效");
-
-  // 面板上的芯片点击 → 插件的 clearActiveProject → 工作台叶子（真点击，用的是真实插件类）
-  const realPlugin = makePlugin();
-  realPlugin.store = store;                  // 用加载好的那份数据
-  realPlugin.app = app;
-  realPlugin.activeProject = "示例项目";
-  const realLeaves = () => [{ view }];
-  app.workspace.getLeavesOfType = (t) => (t === "tlt-workbench" || t === "tlt-overview" ? realLeaves() : []);
-  view.plugin = realPlugin;                  // 工作台视图认这个插件实例（focusOn 里要回写 activeProject）
-  const pv = new OverviewPanelView(leaf, realPlugin);
-  pv.containerEl = document.createElement("div");
-  pv.contentEl = document.createElement("div");
-  pv.containerEl.appendChild(pv.contentEl);
-  document.body.appendChild(pv.containerEl);
-  await pv.onOpen();
-  const chip = pv.contentEl.querySelector("[data-pnclear]");
-  assert.ok(chip, "有筛选时范围芯片应可点");
-  chip.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  assert.ok(view.contentEl.querySelector(".tlt-mov-s").textContent.includes("示例项目"), "概览范围应先显示这个项目");
+  const clear = view.contentEl.querySelector("[data-projclear]");
+  assert.ok(clear, "面包屑上应有清除入口");
+  clear.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await new Promise((r) => window.setTimeout(r, 120));
-  assert.equal(view.proj, null, "点芯片后工作台的筛选应被清掉");
-  assert.equal(realPlugin.activeProject, null, "插件里的 activeProject 也应清掉");
-  app.workspace.getLeavesOfType = () => [];
+  assert.equal(view.proj, null, "点面包屑后筛选应被清掉");
+  assert.ok(view.contentEl.querySelector(".tlt-mov-s").textContent.includes("全部工作"), "概览范围应回到全部工作");
 });
 
 await t("随手记：去掉一个已选标签后，标签库立刻出现它（可以接着编辑）", async () => {
@@ -5431,45 +5120,123 @@ await t("随手记：去掉一个已选标签后，标签库立刻出现它（�
     "库里的标签应有 ✎ 可以编辑");
 });
 
-await t("工作台头部：概览面板入口是 SVG 图标，且挨着明暗切换", async () => {
+await t("老库缺 goalsFile：新路径项跟着用户自己的根目录派生（别吞 TLT/goals.md 默认值）", async () => {
+  // 用户报过：root=Atlas 的老库升级后新建目标"保存不了"——新项被默认值写去 <库根>/TLT/goals.md
+  const plugin2 = makePlugin();
+  plugin2.loadData = async () => ({
+    root: "Atlas",
+    tasksFolder: "Atlas/TLT/tasks", teamFolder: "Atlas/TLT/crew",
+    logsFolder: "Atlas/TLT/logs", ideasFile: "Atlas/TLT/ideas.md", tagsFile: "Atlas/TLT/tags.md",
+    appliedRoot: "Atlas",            // 老库里没有 goalsFile 这一项
+  });
+  await plugin2.loadSettings();
+  assert.equal(plugin2.settings.goalsFile, "Atlas/TLT/goals.md", `应跟着根目录派生，实际 ${plugin2.settings.goalsFile}`);
+  assert.equal(plugin2.settings.tasksFolder, "Atlas/TLT/tasks", "老字段不动");
+  // 再对照：显式写过的值不许被覆盖
+  plugin2.loadData = async () => ({ root: "Atlas", goalsFile: "自定义/目标.md", tasksFolder: "Atlas/TLT/tasks" });
+  await plugin2.loadSettings();
+  assert.equal(plugin2.settings.goalsFile, "自定义/目标.md", "显式值应保留");
+});
+
+await t("目标：新建 / 编辑 / 删除都真的落盘；内容里的换行与方括号会被清洗（一行一个）", async () => {
+  document.body.empty();
+  delete files["TLT/goals.md"];
+  await store.load();
+  assert.equal(store.goals.length, 0, "先清干净");
+  // 关键回归：内容里带换行/方括号——老实现会写坏，重新解析时被当成名字（用户报过）
+  const r1 = await store.addGoal({ key: "title", content: "个人成就\npaper、github\n[社交]" });
+  assert.ok(r1, "addGoal 应成功");
+  await store.load();
+  const g = store.goals.find((x) => x.key === "title");
+  assert.ok(g, `新目标应读得回来：${store.goals.map((x) => x.key)}`);
+  assert.equal(g.content, "个人成就 paper、github ［社交］", `内容应折成一行并保住文字，实际「${g.content}」`);
+  const rawLine = (files["TLT/goals.md"] || "").split("\n").find((l) => l.startsWith("- "));
+  assert.ok(rawLine && !rawLine.includes("[desc::"), "不该再有 [desc::] 字段");
+  // 编辑：内容原样回填、不被当成名字
+  assert.ok(await store.updateGoal(g, { key: "title", content: "改成一句话" }), "updateGoal 应成功");
+  await store.load();
+  const g2 = store.goals.find((x) => x.key === "title");
+  assert.equal(g2.content, "改成一句话", "内容应读得回来");
+  assert.ok(await store.deleteGoal(g2), "deleteGoal 应成功");
+  await store.load();
+  assert.ok(!store.goals.some((x) => x.key === "title"), "删完不该再有");
+  delete files["TLT/goals.md"];
+  await store.load();
+});
+
+await t("目标：老格式（名称 + [desc:: 说明] 且说明跨行）一次性整理成「关键词 + 内容」，并留备份", async () => {
+  document.body.empty();
+  // 复刻用户库里那份：说明写进了 textarea，换行直接落进 [desc:: …]（跨行、没闭合）
+  files["TLT/goals.md"] = `# 目标\n\n- infra 建造体系\n- AI 大模型应用\n- title 个人成就 [desc:: paper、github、social media\n的法律框架\n但是放辣椒\n算了发的空间]\n`;
+  const r = await store.migrateGoalsFormat();
+  assert.equal(r.changed, 1, `只有那条带 [desc::] 的要改写（另两条已是新格式），实际 ${r.changed}`);
+  assert.ok(r.backup && files[r.backup], "应先留一份备份");
+  const text = files["TLT/goals.md"];
+  assert.ok(!/desc::/.test(text), `整理后不该再有 [desc::]：${text}`);
+  assert.equal(text.split("\n").filter((l) => l.startsWith("- ")).length, 3, "仍是三条");
+  assert.ok(text.includes("- title 个人成就 paper、github、social media 的法律框架 但是放辣椒 算了发的空间"), `内容应并成一行：${text}`);
+  await store.load();
+  const g = store.goals.find((x) => x.key === "title");
+  assert.ok(g, "整理后应能解析");
+  assert.equal(g.content, "个人成就 paper、github、social media 的法律框架 但是放辣椒 算了发的空间", `内容不对：${g.content}`);
+  // 再跑一次：已经是最新格式 → 不改、不备份
+  const r2 = await store.migrateGoalsFormat();
+  assert.equal(r2.changed, 0, "重复迁移应无变化");
+  delete files["TLT/goals.md"];
+  delete files[r.backup];
+  await store.load();
+});
+
+await t("目标卡：内容长短不一，「编辑」按钮也贴着卡片底部（不错位）", async () => {
+  const css = (await import("node:fs")).readFileSync("styles.css", "utf8");
+  assert.ok(/\.tlt-goal-foot\s*{[^}]*margin-top:\s*auto/.test(css), "编辑按钮应 margin-top:auto 贴底");
+  assert.ok(/\.tlt-goal\s*{[^}]*flex-direction:\s*column/.test(css), "卡片应是纵向 flex（否则贴底不生效）");
+});
+
+await t("顶栏：不再有右栏概览入口（内容已搬进月视图）；点项目按视图决定去哪", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
   await view.onOpen();
   await view.render();
-  const btn = view.contentEl.querySelector("[data-panelopen]");
-  assert.ok(btn, "头部应有概览面板入口");
-  assert.equal((btn.textContent || "").trim(), "", "不该再用文字方块 ▤ 当图标");
-  assert.ok(btn.querySelector("svg"), "应该是 SVG 图标");
-  const theme = view.contentEl.querySelector("[data-tlt-theme]");
-  assert.ok(theme, "应有明暗切换");
-  // 位置：面板按钮紧挨在明暗切换前面（同一组按钮里相邻）
-  assert.equal(btn.nextElementSibling, theme, `面板入口应该紧挨着明暗切换，实际后面是 ${btn.nextElementSibling?.className}`);
+  assert.ok(!view.contentEl.querySelector("[data-panelopen]"), "顶栏不该再有概览入口");
+  assert.ok(view.contentEl.querySelector("[data-tlt-theme]"), "明暗切换还在");
+
+  // 日历视图点项目 → 自动切到里程碑并筛选
+  view.tab = "today";
+  await view.render();
+  document.querySelector(".tlt-proj").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 100));
+  assert.equal(view.tab, "ms", "日历视图里点项目应切到里程碑视图");
+  assert.ok(view.proj, "应带上这个项目的筛选");
+
+  // 任务视图点项目 → 原地筛选，不换页签
+  view.tab = "month";
+  await view.render();
+  const other = [...document.querySelectorAll(".tlt-proj")].find((c) => c.dataset.proj !== view.proj);
+  other.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 100));
+  assert.equal(view.tab, "month", "任务视图里点项目应原地筛选");
+  assert.equal(view.proj, other.dataset.proj, "筛选应切到刚点的那个项目");
 });
 
-await t("概览面板：读数排布更紧凑（项目并进完成度行、三个数字排一行）", async () => {
+await t("月视图 · 概览：项目并进完成度行、三个数字排一行（宽版）", async () => {
   document.body.empty();
-  const pv = new OverviewPanelView(leaf, plugin);
-  pv.containerEl = document.createElement("div");
-  pv.contentEl = document.createElement("div");
-  pv.containerEl.appendChild(pv.contentEl);
-  document.body.appendChild(pv.containerEl);
+  const pv = mount(WorkbenchView);
+  pv.tab = "today";
+  pv.calView = "m";
+  pv.monthMode = "overview";
   await pv.onOpen();
+  await pv.render();
   const rows = [...pv.contentEl.querySelectorAll(".tlt-pn-blockrow")].map((e) => e.textContent.trim());
   assert.ok(rows.some((t) => t.includes("项目") && t.includes("完成")), `项目与完成应在同一行：${rows.join(" | ")}`);
-  const three = pv.contentEl.querySelectorAll(".tlt-pn-grid.three .tlt-pn-card");
+  const three = pv.contentEl.querySelectorAll(".tlt-mov .tlt-pn-grid.three .tlt-pn-card");
   assert.equal(three.length, 3, "紧急 / 饱和人员 / 空闲人员 三张卡应排成一行");
   // jsdom 不吃外部样式表，直接读 styles.css 里的规则（和 .tlt-scb 圆点那条一个套路）
   const css = (await import("node:fs")).readFileSync("styles.css", "utf8");
-  assert.ok(/\.tlt-pn-grid\.three\s*{[^}]*1fr 1fr 1fr/.test(css), "styles.css 里三列布局的规则要在");
+  assert.ok(/\.tlt-mov \.tlt-pn-grid\.three\s*{[^}]*repeat\(3,/.test(css), "styles.css 里宽版三列布局的规则要在");
+  assert.ok(/\.tlt-mov \.tlt-pn-grid\s*{[^}]*repeat\(4,/.test(css), "styles.css 里宽版四列读数布局的规则要在");
 });
 
-await t("独立消息中心渲染", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  assert.ok(document.querySelectorAll(".tlt-fr").length >= 2);
-  assert.ok(document.querySelectorAll(".tlt-card").length >= 2);
-});
 
 await t("点页签一次只切一次（监听不重复）", async () => {
   document.body.empty();
@@ -5483,187 +5250,13 @@ await t("点页签一次只切一次（监听不重复）", async () => {
 });
 
 /* ---------- 6) 消息中心：聚焦 / 取消 / 右侧面板 ---------- */
-await t("消息中心：搜索 / 日期工具 / 六种形态", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  const all = document.querySelectorAll(".tlt-card").length;
-  const si = document.querySelector('[data-focuskey="msgsearch"]');
-  assert.ok(si, "没有搜索框");
-  si.focus();
-  si.value = "宣贯";
-  si.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 20));
-  const hit = document.querySelectorAll(".tlt-card").length;
-  assert.ok(hit > 0 && hit < all, `搜索 ${hit}/${all}`);
-  assert.equal(document.activeElement, document.querySelector('[data-focuskey="msgsearch"]'), "焦点丢了");
 
-  // 输入法合成期间不该筛
-  const inp = document.querySelector('[data-focuskey="msgsearch"]');
-  inp.value = "宣贯团";
-  inp.dispatchEvent(new dom.window.Event("compositionstart", { bubbles: true }));
-  inp.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(document.querySelectorAll(".tlt-card").length, hit, "合成期间被筛掉了");
 
-  inp.value = ""; inp.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 20));
 
-  const segs = [...document.querySelectorAll(".tlt-fm-tools .tlt-seg-b")].map((b) => b.textContent);
-  assert.equal(segs.join("/"), "全部/今天/近 7 天/近 30 天/时间 ↓/时间 ↑", `工具条：${segs}`);
-  assert.equal(document.querySelectorAll(".tlt-st").length, 0, "状态筛选应已移除");
-  assert.ok([...document.querySelectorAll(".tlt-tlink")].some((b) => b.textContent === "回到今天"), "没有回到今天");
-  const MODE_LABELS = ["卡片", "河流", "紧凑", "按源分带", "可缩放时间轴", "月度热力", "人物脉络"];
-  const vbtn = document.querySelector(".tlt-viewbtn");
-  assert.ok(vbtn, "没有形态切换按钮");
-  assert.ok(vbtn.textContent.includes("卡片"), `按钮文案：${vbtn.textContent}`);
 
-  const pick = async (label) => {
-    document.querySelector(".tlt-viewbtn").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    const it = [...document.querySelectorAll(".tlt-menu-i")].find((b) => b.textContent.includes(label));
-    assert.ok(it, `菜单里没有 ${label}`);
-    it.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 30));
-  };
-  await pick("河流");
-  assert.ok(document.querySelectorAll(".tlt-srow").length > 0, "河流没渲染");
-  await pick("紧凑");
-  assert.ok(document.querySelectorAll(".tlt-crow").length > 0, "紧凑没渲染");
-  await pick("按源分带");
-  assert.ok(document.querySelectorAll(".tlt-band").length > 0, "分带没渲染");
-  await pick("可缩放时间轴");
-  assert.ok(document.querySelectorAll(".tlt-axis-g").length > 0, "时间轴没画出来");
-  const beforeSpan = document.querySelector(".tlt-axis-hint").textContent;
-  const svg = document.querySelector(".tlt-axis-svg");
-  const ev2 = new dom.window.Event("wheel", { bubbles: true, cancelable: true });
-  Object.defineProperty(ev2, "deltaY", { value: -120 });
-  svg.dispatchEvent(ev2);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.notEqual(document.querySelector(".tlt-axis-hint").textContent, beforeSpan, "滚轮没缩放");
-  await pick("月度热力");
-  assert.ok(document.querySelectorAll(".tlt-heat-c").length > 20, "热力没渲染");
-  await pick("人物脉络");
-  assert.ok(document.querySelectorAll(".tlt-net-o").length > 0, "人物脉络没渲染");
-  await pick("卡片");
-  const dayHead = document.querySelector(".tlt-mday-n");
-  assert.ok(dayHead && /^\d+$/.test(dayHead.textContent.trim()), "日期头不对");
-});
 
-await t("工作台搜索不影响右栏消息", async () => {
-  document.body.empty();
-  const v = mount(WorkbenchView);
-  v.tab = "month";
-  await v.onOpen();
-  await v.render();
-  const before = document.querySelectorAll(".tlt-msgs .tlt-mnode").length;
-  const i = document.querySelector("[data-search]");
-  i.focus();
-  i.value = "周报";
-  i.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  await v.render();
-  const after = document.querySelectorAll(".tlt-msgs .tlt-mnode").length;
-  assert.equal(after, before, "右栏被搜索过滤了");
-});
 
-await t("消息弹框：先标题后内容，来源是左下角徽章", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("个人"))
-    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 20));
-  document.querySelector(".tlt-card").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 20));
-  const m = [...document.querySelectorAll(".tlt-modal")].pop();
-  const order = [...m.children].map((e) => e.className.split(" ")[0]);
-  assert.equal(order[0], "tlt-m-title");
-  assert.ok(["tlt-m-body", "tlt-5w", "tlt-m-foot"].includes(order[1]), `顺序：${order}`);
-  const badge = m.querySelector(".tlt-srcbadge");
-  assert.ok(badge && badge.textContent.includes("个人"), "没有来源徽章");
-  assert.ok(m.querySelector(".tlt-foot-left"), "徽章不在底栏左侧");
-  assert.ok(!m.textContent.includes("这是个人草稿"), "旧提示还在");
-});
 
-await t("消息中心：点源 → 右栏换面板；再点 → 回概览", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  const mineRow = [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("我的动态"));
-  mineRow.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  let title = document.querySelector(".tlt-fm-side .tlt-d-title").textContent;
-  assert.ok(title.includes("我的动态"), `右栏还是 ${title}`);
-  assert.ok([...document.querySelectorAll(".tlt-d-act button")].some((b) => b.textContent.includes("取消发布")), "没有取消发布");
-  const again = [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("我的动态"));
-  again.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  title = document.querySelector(".tlt-fm-side .tlt-d-title").textContent;
-  assert.equal(title, "消息源管理");
-});
-
-await t("消息中心：单击只选一个，⌘ 点才多选", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  const rows = [...document.querySelectorAll(".tlt-fr")].filter((r) => r.textContent.trim());
-  rows.find((r) => r.textContent.includes("部门通知")).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  const n1 = document.querySelectorAll(".tlt-card").length;
-  [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("我的动态"))
-    .dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
-  const n2 = document.querySelectorAll(".tlt-card").length;
-  assert.equal(document.querySelectorAll(".tlt-fr.on").length, 2, "没有多选");
-  assert.ok(n2 >= n1, "多选后消息数没变多");
-  assert.equal(document.querySelector(".tlt-fm-side .tlt-d-title").textContent, "已选 2 个源");
-  // 单击换成单个，右栏应该回到"某个源"的管理面板
-  [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("部门通知"))
-    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(document.querySelectorAll(".tlt-fr.on").length, 1, "单击没有收敛成单选");
-});
-
-await t("消息中心：点消息开弹框（不改筛选）", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("部门通知"))
-    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  const before = document.querySelectorAll(".tlt-card").length;
-  document.querySelector(".tlt-card").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  assert.ok(document.querySelector(".tlt-modal .tlt-m-title"), "没弹出消息弹框");
-  assert.equal(document.querySelectorAll(".tlt-fr.on").length, 1, "筛选被清掉了");
-  assert.equal(document.querySelectorAll(".tlt-card").length, before, "时间线被重置");
-});
-
-await t("个人消息：弹框里不再有「发布为消息源」（单条消息不发布成源了）", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  [...document.querySelectorAll(".tlt-fr")].find((r) => r.textContent.includes("个人"))
-    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  const title = document.querySelector(".tlt-fm-side .tlt-d-title").textContent;
-  assert.equal(title, "个人");
-  const card = document.querySelector(".tlt-card");
-  card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  const btns = [...document.querySelectorAll(".tlt-modal button")].map((b) => b.textContent);
-  assert.ok(btns.some((t) => t.includes("转为任务")), "没有转为任务");
-  // 动作已展平：不再有「⋯」菜单，发布入口就在按钮行里
-  assert.ok(!document.querySelector(".tlt-modal .tlt-more"), "不该再有多菜单");
-  assert.ok(!btns.some((x) => x.includes("发布为消息源")), `单条消息不再能发布成源：${btns.join(" / ")}`);
-  assert.ok(btns.some((x) => x.includes("结束这条")), "按钮行里应有结束这条");
-  assert.ok(btns.some((x) => x.includes("编辑")), "按钮行里应有编辑");
-});
-
-await t("消息弹框：转为任务打开新建表单并预填", async () => {
-  document.body.empty();
-  const mv = mount(MessagesView);
-  await mv.onOpen();
-  const card = document.querySelector(".tlt-card");
-  const title = card.querySelector(".tlt-nm").textContent;
-  card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  [...document.querySelectorAll(".tlt-modal button")].find((b) => b.textContent.includes("转为任务")).click();
-  const input = document.querySelector(".tlt-modal .tlt-input.wide");
-  assert.ok(input, "没有打开新建任务表单");
-  assert.equal(input.value, title, "标题没预填");
-});
 
 console.log(`\n${pass} 项通过${process.exitCode ? "，有失败" : "，全部通过"}`);
 

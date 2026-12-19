@@ -158,7 +158,7 @@ try {
 
   const list = await rpc("tools/list");
   const names = (list.json?.result?.tools || []).map((x) => x.name);
-  if (names.length === 6) ok(`tools/list ✓ ${names.join(" / ")}`); else no(`工具数不对：${names.join(" / ")}`);
+  if (names.length === 7) ok(`tools/list ✓ ${names.join(" / ")}`); else no(`工具数不对：${names.join(" / ")}`);
 
   const ov = await call("tlt_overview", {});
   ok(`tlt_overview：项目 ${ov.projects} / 里程碑 ${ov.milestones.total} / 未完成任务 ${ov.tasks.open}（逾期 ${ov.tasks.overdue}，今天到期 ${ov.tasks.dueToday}）/ 人员 ${ov.people}`);
@@ -186,6 +186,8 @@ try {
     if (det.found && det.title === one.title) ok(`tlt_task ✓「${one.title}」（子项 ${det.steps.length} / 日程 ${det.events.length} / 备注 ${det.note ? "有" : "无"}）`);
     else no(`tlt_task 详情不对：${JSON.stringify(det).slice(0, 200)}`);
   }
+  const sched = await call("tlt_schedule", { onDate: tomorrow, limit: 3 });
+  ok(`tlt_schedule(明天) → ${sched.count} 条记录` + (sched.entries.length ? `：` + sched.entries.map((x) => `${x.st || ""}${x.title}${x.note ? "（带正文）" : ""}`).join(" · ").slice(0, 200) : ""));
   const ms = await call("tlt_milestones", {});
   ok(`tlt_milestones：${ms.length} 个（${ms.slice(0, 3).map((m) => `${m.milestone}:${m.state}(${m.openTasks}条)`).join(" / ")}${ms.length > 3 ? " …" : ""}）`);
 } catch (e) {

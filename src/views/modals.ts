@@ -1,7 +1,7 @@
 import { App, Component, Modal, Notice, TFile, MarkdownRenderer } from "obsidian";
 import { Store } from "../store";
 import { t as T } from "../i18n";
-import { Task, Staff, Idea, Msg, Feed, Period, Pri, todayISO, minToHHMM, hhmmToMin, workloadBreakdown, ideaFilterTags, noteGeneralText, noteEntryText, splitNoteEntries, sortNoteLines } from "../data";
+import { Task, Staff, Idea, Goal, Period, Pri, todayISO, minToHHMM, hhmmToMin, workloadBreakdown, ideaFilterTags, noteGeneralText, noteEntryText, splitNoteEntries, sortNoteLines } from "../data";
 import { svgIcon } from "./dom";
 import { MarkdownField } from "./md-field";
 
@@ -599,6 +599,14 @@ export class ProjectInfoModal extends TltModal {
     desc.setAttribute("data-projdesc", "1");
     descRow.appendChild(desc);
 
+    const akaRow = row(contentEl, T("简称"));
+    const aka = el("input", "tlt-input wide");
+    aka.value = this.store.projectAka(this.from);
+    aka.placeholder = T("头像上的关键词，2–6 个字（中英文都行；留空＝自动取）");
+    aka.maxLength = 10;
+    aka.setAttribute("data-projaka", "1");
+    akaRow.appendChild(aka);
+
     const hint = el("div", "tlt-hint", T("改名称会连文件一起改名，日志里记的「[proj:: 旧名]」也会跟着改。"));
     contentEl.appendChild(hint);
 
@@ -608,7 +616,7 @@ export class ProjectInfoModal extends TltModal {
     const save = el("button", "tlt-btn pri", T("保存"));
     save.onclick = () => { void (async () => {
       const to = name.value.trim();
-      const r = await this.store.setProjectInfo(this.from, to || this.from, desc.value);
+      const r = await this.store.setProjectInfo(this.from, to || this.from, desc.value, aka.value.trim());
       if (!r.ok) { new Notice(T("没保存：名字不能为空")); return; }
       await this.store.load();
       this.close();
@@ -616,6 +624,75 @@ export class ProjectInfoModal extends TltModal {
       new Notice(r.renamed
         ? T("已改名为「{n}」{logs}", { n: to, logs: r.logs ? T("，{n} 条日志里的项目名也改了", { n: r.logs }) : "" })
         : T("已保存项目信息"));
+    })(); };
+    foot.append(cancel, save);
+    contentEl.appendChild(foot);
+  }
+}
+
+export class GoalModal extends TltModal {
+  store: Store;
+  goal?: Goal;                       // 传了＝编辑，不传＝新建
+  onDone: () => void | Promise<void>;
+
+  constructor(app: App, store: Store, goal: Goal | undefined, onDone: () => void | Promise<void>) {
+    super(app); this.store = store; this.goal = goal; this.onDone = onDone;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("tlt-modal");
+    const kicker = el("div", "tlt-ttl-k");
+    kicker.appendChild(el("span", "tlt-ttl-kick", this.goal ? T("改目标") : T("新建目标")));
+    contentEl.appendChild(kicker);
+
+    const key = el("input", "tlt-input wide tlt-ttl");
+    key.placeholder = T("关键词：一个词，卡片上会大字显示（中英文都行）");
+    key.value = this.goal?.key || "";
+    contentEl.appendChild(key);
+
+    const contentRow = row(contentEl, T("内容"));
+    const content = el("input", "tlt-input wide");
+    content.placeholder = T("一句话：这个方向要做什么（可留空）");
+    content.value = this.goal?.content || "";
+    contentRow.appendChild(content);
+
+    contentEl.appendChild(el("div", "tlt-hint", T("目标只用来提醒：立 2–3 个方向就行，想不起来该干什么的时候回来看一眼。它不挂任务。")));
+
+    const foot = el("div", "tlt-m-foot");
+    const editing = this.goal;
+    if (editing) {
+      const del = el("button", "tlt-btn danger", T("删除目标"));
+      del.onclick = () => { void (async () => {
+        try {
+          await this.store.deleteGoal(editing);
+          await this.store.load();
+        } catch (e) {
+          console.error("TLT: 删目标失败", e);
+          new Notice(T("删除失败：{e}", { e: e instanceof Error ? e.message : String(e) }), 5000);
+          return;
+        }
+        this.close(); void this.onDone(); new Notice(T("已删除目标"));
+      })(); };
+      foot.appendChild(del);
+    }
+    const cancel = el("button", "tlt-btn", T("取消"));
+    cancel.onclick = () => this.close();
+    const save = el("button", "tlt-btn pri", T("保存"));
+    save.onclick = () => { void (async () => {
+      const k = key.value.trim();
+      if (!k) { new Notice(T("先写关键词")); return; }
+      try {
+        if (this.goal) await this.store.updateGoal(this.goal, { key: k, content: content.value });
+        else await this.store.addGoal({ key: k, content: content.value });
+        await this.store.load();
+      } catch (e) {
+        // 写失败要让用户看见：以前这里静默吞掉，界面表现就是"保存不了"。
+        console.error("TLT: 目标保存失败", e);
+        new Notice(T("保存失败：{e}", { e: e instanceof Error ? e.message : String(e) }), 5000);
+        return;
+      }
+      this.close(); void this.onDone(); new Notice(this.goal ? T("已保存目标") : T("已新建目标"));
     })(); };
     foot.append(cancel, save);
     contentEl.appendChild(foot);
@@ -697,7 +774,8 @@ export class TaskModal extends TltModal {
     const t = this.task;
 
     // 标题保持单行 input：文件里一条任务就是一行，编辑框也照这个来（换行留给列表里的"自动换行"显示）。
-    const title = el("input", "tlt-input wide");
+    // 它是这一页的主标题：字号/字重单独给一档（tlt-ttl），别的字段全部退到次级。
+    const title = el("input", "tlt-input wide tlt-ttl");
     title.placeholder = T("任务名");
     title.value = this.draft.title;
     title.oninput = () => { this.draft.title = title.value; };
@@ -1059,11 +1137,12 @@ export class QuickTaskModal extends TltModal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("tlt-modal");
-    contentEl.appendChild(el("div", "tlt-m-title", T("新建任务")));
-
-    // 只有任务名
-    const title = el("input", "tlt-input wide");
-    title.placeholder = T("任务名");
+    // 和「任务详情」同一套标题样式：小字说明这是新建，大框里写名字
+    const kicker = el("div", "tlt-ttl-k");
+    kicker.appendChild(el("span", "tlt-ttl-kick", T("新建任务")));
+    contentEl.appendChild(kicker);
+    const title = el("input", "tlt-input wide tlt-ttl");
+    title.placeholder = T("给这次要做的起个名字（任务名）");
     title.value = this.preset.title || "";
     contentEl.appendChild(title);
 
@@ -1927,242 +2006,6 @@ export function popMenu(
   window.setTimeout(() => document.addEventListener("mousedown", off), 0);
 }
 
-/** 消息的 5W 表单（新建与编辑共用）：时间/地点/人物/缘由/内容/标签 */
-export interface MsgDraft {
-  /** date = 创建时间（自动填今天） */
-  title: string; date: string; place: string; who: string; why: string;
-  body: string; tags: string; kind: Msg["kind"];
-  /** 截止时间：留空表示没有固定截止，长期有效 */
-  until: string;
-}
-
-export function buildMsgFields(parent: HTMLElement, init: Partial<MsgDraft>, store: Store) {
-  const d: MsgDraft = {
-    title: init.title || "", date: init.date || todayISO(), place: init.place || "",
-    who: init.who || "", why: init.why || "", body: init.body || "",
-    tags: init.tags || "", kind: "note", until: init.until || "",
-  };
-
-  // 标题：最亮的一个框，先填它
-  const title = el("input", "tlt-input wide tlt-input-title");
-  title.placeholder = T("标题：一句话说清这条消息");
-  title.value = d.title;
-  title.oninput = () => (d.title = title.value);
-  parent.appendChild(title);
-
-  // 内容紧跟标题
-  const body = el("textarea", "tlt-textarea tlt-input-body");
-  body.placeholder = T("内容：具体要说什么（可留空）");
-  body.value = d.body;
-  body.oninput = () => (d.body = body.value);
-  parent.appendChild(body);
-
-  const rowOf = (label: string) => {
-    const r = el("div", "tlt-row");
-    r.appendChild(el("span", "tlt-row-l", label));
-    parent.appendChild(r);
-    return r;
-  };
-
-  const whenRow = rowOf(T("创建时间"));
-  const when = el("input", "tlt-input");
-  when.type = "date";
-  when.value = d.date;
-  when.oninput = () => (d.date = when.value);
-  whenRow.appendChild(when);
-
-  const untilRow = rowOf(T("截止时间"));
-  const until = el("input", "tlt-input tlt-input-until");
-  until.type = "date";
-  until.value = d.until;
-  until.oninput = () => (d.until = until.value);
-  const clearUntil = el("button", "tlt-btn tiny", T("清除"));
-  clearUntil.title = T("留空 = 没有固定截止，长期有效");
-  clearUntil.onclick = () => { until.value = ""; d.until = ""; };
-  untilRow.append(until, clearUntil, el("span", "tlt-hint", T("留空 = 长期有效")));
-
-  const whereRow = rowOf(T("地点"));
-  const where = el("input", "tlt-input");
-  where.placeholder = T("会议室 / 线上 / 可留空");
-  where.value = d.place;
-  where.oninput = () => (d.place = where.value);
-  whereRow.appendChild(where);
-
-  const whoRow = rowOf(T("人物"));
-  const who = el("input", "tlt-input");
-  who.placeholder = T("谁在场 / 谁交办，逗号分开");
-  who.value = d.who;
-  who.oninput = () => (d.who = who.value);
-  whoRow.appendChild(who);
-
-  const whyRow = rowOf(T("缘由"));
-  const why = el("input", "tlt-input");
-  why.placeholder = T("为什么发这条（可留空）");
-  why.value = d.why;
-  why.oninput = () => (d.why = why.value);
-  whyRow.appendChild(why);
-
-  const tagRow = rowOf(T("标签"));
-  const tags = el("input", "tlt-input");
-  tags.placeholder = T("逗号分开，可留空");
-  tags.value = d.tags;
-  tags.oninput = () => (d.tags = tags.value);
-  tagRow.appendChild(tags);
-
-  return {
-    titleEl: title,
-    value: (): Partial<Msg> & { title: string } => ({
-      title: d.title.trim(),
-      date: d.date || todayISO(),
-      place: d.place.trim(),
-      who: d.who.split(/[,，、]/).map((x) => x.trim().replace(/^\[\[|\]\]$/g, "")).filter(Boolean),
-      why: d.why.trim(),
-      body: d.body.trim(),
-      tags: d.tags.split(/[,，]/).map((x) => x.trim().replace(/^#/, "")).filter(Boolean),
-      kind: "note",
-    }),
-  };
-}
-
-export class MsgModal extends TltModal {
-  store: Store;
-  msg: Msg;
-  onChange: () => void | Promise<void>;
-  private editing = false;
-  constructor(app: App, store: Store, msg: Msg, onChange: () => void | Promise<void>) {
-    super(app); this.store = store; this.msg = msg; this.onChange = onChange;
-  }
-
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.addClass("tlt-modal");
-    const m = this.msg;
-    const feed = this.store.feeds.find((f) => f.id === m.feed);
-    const writable = !!feed?.mine || !!feed?.personal;
-
-    if (this.editing) { this.openEdit(contentEl, m, feed); return; }
-
-    // 先标题，再内容，最后才是时间地点这些标注
-    contentEl.appendChild(el("div", "tlt-m-title", m.title));
-    if (m.body) contentEl.appendChild(el("div", "tlt-m-body", m.body));
-
-    const w = el("div", "tlt-5w");
-    const cell = (k: string, v: string) => {
-      if (!v) return;
-      const c = el("div", "tlt-5w-c");
-      c.append(el("span", "tlt-5w-k", k), el("span", "tlt-5w-v", v));
-      w.appendChild(c);
-    };
-    cell(T("创建时间"), m.date);
-    cell(T("截止时间"), m.until || T("长期有效"));
-    if (m.ended) cell(T("结束发布时间"), m.ended);
-    cell(T("地点"), m.place);
-    cell(T("人物"), m.who.join(T("、")));
-    cell(T("缘由"), m.why);
-    if (w.children.length) contentEl.appendChild(w);
-
-    if (m.tags.length) {
-      const tg = el("div", "tlt-quick tlt-msg-tags");
-      m.tags.forEach((t) => tg.appendChild(el("span", "tlt-tag", t)));
-      contentEl.appendChild(tg);
-    }
-
-    const foot = el("div", "tlt-m-foot");
-    const left = el("div", "tlt-foot-left");
-    if (feed) left.appendChild(el("span", "tlt-srcbadge", feed.personal ? T("个人") : feed.name));
-    if (m.star) left.appendChild(el("span", "tlt-srcbadge star", T("★ 重要")));
-    if (m.state === "ended") left.appendChild(el("span", "tlt-srcbadge off", T("已结束")));
-    foot.appendChild(left);
-
-    // 顺序：**删除放最左**（破坏性动作离常用动作远一点，避免误点）→ 编辑 / 结束 / 发布 / 转为任务 / 关闭放右边
-    if (writable) {
-      // 删消息：只有自己拥有的源能删（订阅来的删了也会被下一轮同步拉回来）
-      const del = el("button", "tlt-btn danger", T("删除这条消息"));
-      del.onclick = () => {
-        const published = !!(this.store.settings.feedIds || {})[m.feed];
-        new ConfirmModal(this.app, {
-          title: T("删除这条消息"),
-          body: published
-            ? T("删完会把这份最新清单推送到发布服务，订阅者下次同步就看不到它了。")
-            : T("只删本地文件里的这一条（含它的正文）。"),
-          danger: true,
-        }, async (yes) => {
-          if (!yes) return;
-          // 不管删成功没成功（甚至报错），详情框都要自己关掉——留着一条已经不存在的消息没有意义
-          // 先关窗、再删、最后弹通知：删除要落盘 + 可能还要推服务端，让它慢慢跑，
-          // 别让人对着一个已经确定要消失的详情框等好几秒。
-          this.close();
-          void this.onChange();
-          try {
-            const r = await this.store.deleteMessage(m.feed, m);
-            if (!r.ok) new Notice(T("没找到这条消息，文件可能刚被改过"));
-            else new Notice(r.pushed ? T("已删除，并已推送到发布服务") : T("已删除（下次推送时同步）"), 3000);
-          } catch (e) {
-            console.error("TLT: 删除消息失败", e);
-            new Notice(T("删除没成功，看看控制台里的报错"));
-          } finally {
-            void this.onChange();          // 删完再刷一次，拿到真实状态
-          }
-        }).open();
-      };
-      foot.appendChild(del);
-      foot.appendChild(el("span", "tlt-spacer"));
-
-      const edit = el("button", "tlt-btn", T("编辑"));
-      edit.onclick = () => { this.editing = true; this.onOpen(); };
-      foot.appendChild(edit);
-
-      const stateBtn = el("button", "tlt-btn", m.state === "ended" ? T("恢复发布") : T("结束这条"));
-      stateBtn.title = m.state === "ended"
-        ? T("恢复后结束发布时间会被去掉")
-        : T("结束后会自动补上结束发布时间");
-      stateBtn.onclick = () => { void (async () => {
-        await this.store.setMsgState(m.feed, m, m.state === "ended" ? "live" : "ended");
-        this.close(); void this.onChange();
-        new Notice(m.state === "ended" ? T("已恢复发布，结束时间已去掉") : T("已结束，已记下结束发布时间"));
-      })(); };
-      foot.appendChild(stateBtn);
-    }
-    const toTask = el("button", "tlt-btn pri", T("转为任务…"));
-    toTask.onclick = () => {
-      this.close();
-      new QuickTaskModal(this.app, this.store, this.onChange, { title: m.title, due: m.date }).open();
-    };
-    const close = el("button", "tlt-btn", T("关闭"));
-    close.onclick = () => this.close();
-    foot.append(toTask, close);
-    contentEl.appendChild(foot);
-  }
-
-  private openEdit(contentEl: HTMLElement, m: Msg, feed?: Feed) {
-    contentEl.appendChild(el("div", "tlt-m-title", T("编辑消息")));
-    const f = buildMsgFields(contentEl, {
-      title: m.title, date: m.date, until: m.until, place: m.place,
-      who: m.who.join("、"), why: m.why, body: m.body, tags: m.tags.join(", "), kind: m.kind,
-    }, this.store);
-    const foot = el("div", "tlt-m-foot");
-    const cancel = el("button", "tlt-btn", T("取消"));
-    cancel.onclick = () => { this.editing = false; this.onOpen(); };
-    const save = el("button", "tlt-btn pri", T("保存"));
-    save.onclick = () => { void (async () => {
-      const v = f.value();
-      if (!v.title) { new Notice(T("标题不能空")); return; }
-      await this.store.updateMessage(m.feed, m, v);
-      this.close(); void this.onChange(); new Notice(T("已保存"));
-    })(); };
-    foot.append(cancel, save);
-    contentEl.appendChild(foot);
-    window.setTimeout(() => f.titleEl.focus(), 50);
-  }
-
-  onClose() { this.contentEl.empty(); }
-}
-
-
-
-
-/** 标签库：改名 / 删除 */
 export class TagEditModal extends TltModal {
   store: Store;
   name: string;

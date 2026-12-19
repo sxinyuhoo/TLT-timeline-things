@@ -5,13 +5,11 @@ import {
 import { Store, TLTSettings, DEFAULT_SETTINGS, pathsFromRoot, PATH_KEYS } from "./store";
 import type { SortCfg } from "./store";
 import { WorkbenchView, VIEW_TYPE_WORKBENCH } from "./views/workbench";
-import { MessagesView, VIEW_TYPE_MESSAGES } from "./views/messages";
 import { addIcon } from "obsidian";
-import { OverviewPanelView, VIEW_TYPE_PANEL } from "./views/panel";
 import { MoveDataModal } from "./views/modals";
 import {
   taskRegisterFlow, newProjectFlow, newMilestoneFlow, deleteTaskFlow,
-  archiveProjectFlow, quickMenuFlow, quickIdeaFlow, newMessageFlow,
+  archiveProjectFlow, quickMenuFlow, quickIdeaFlow,
 } from "./actions";
 import { todayISO, asText, type Period } from "./data";
 import { t, t as T, setLanguage, LANGUAGE_LABELS, type Language } from "./i18n";
@@ -27,8 +25,8 @@ const errMsg = (e: unknown): string =>
 
 /** 设置里所有字符串型字段的键（给目录输入框用） */
 type PathKey =
-  | "root" | "tasksFolder" | "teamFolder" | "feedsFolder" | "logsFolder"
-  | "ideasFile" | "tagsFile" | "mineFeed" | "hubPublish" | "hubSync";
+  | "root" | "tasksFolder" | "teamFolder" | "logsFolder"
+  | "ideasFile" | "tagsFile";
 
 interface Settings extends TLTSettings {
   theme: ThemeMode;
@@ -37,20 +35,12 @@ interface Settings extends TLTSettings {
   crewMigrated?: boolean;
   /** 上一次「更新」时实际生效的根目录（用户改了但没点更新时，用它算派生差异） */
   appliedRoot?: string;
-  hubPublish: string;
-  hubSync: string;
-  autoSyncMin: number;
-  autoPushMin: number;
 }
 
 const DEFAULTS: Settings = {
   ...DEFAULT_SETTINGS,
   theme: "auto",
   language: "auto",
-  hubPublish: "http://127.0.0.1:8787",
-  hubSync: "http://127.0.0.1:8788",
-  autoSyncMin: 15,
-  autoPushMin: 0,
 };
 
 /**
@@ -61,7 +51,6 @@ const DEFAULTS: Settings = {
  */
 export function registerTltIcons() {
   addIcon("tlt-timeline", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>');
-  addIcon("tlt-messages", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>');
   // 折叠/展开、翻页箭头：不用文本字符 ‹ ›（有些主题字体里会渲染成问号），一律用自带 SVG
   addIcon("tlt-chev-l", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>');
   addIcon("tlt-dots", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>');
@@ -74,14 +63,12 @@ export function registerTltIcons() {
 
 /**
  * 重启 / 重载插件时，Obsidian 会先把上次打开的页签恢复成"占位视图"——图标是兜底的幽灵，
- * 标题直接写视图类型（如 tlt-messages）。注册好视图类之后要把这些占位**重新实例化**，
- * 否则它们会一直挂着占位（用户看到的就是"幽灵图标 + tlt-messages"）。
+ * 标题直接写视图类型（如 tlt-workbench）。注册好视图类之后要把这些占位**重新实例化**，
+ * 否则它们会一直挂着占位（用户看到的就是"幽灵图标 + tlt-workbench"）。
  */
 export function reviveTltLeaves(app: App) {
   const pairs: [string, unknown][] = [
     [VIEW_TYPE_WORKBENCH, WorkbenchView],
-    [VIEW_TYPE_MESSAGES, MessagesView],
-    [VIEW_TYPE_PANEL, OverviewPanelView],
   ];
   for (const [type, cls] of pairs) {
     let leaves: { view?: unknown; setViewState?: (s: { type: string; active?: boolean }) => Promise<void> }[] = [];
@@ -104,7 +91,8 @@ export function refreshTabHeaders(app: App) {
       if (t.startsWith("tlt-") && typeof leaf.updateHeader === "function") leaf.updateHeader();
     } catch (e) { console.error("TLT: 刷新页签图标失败", e); }
   };
-  for (const type of ["tlt-workbench", "tlt-messages", "tlt-overview"]) {
+
+  for (const type of ["tlt-workbench", "tlt-overview"]) {
     try { ws.getLeavesOfType?.(type)?.forEach(fix); } catch (e) { console.error("TLT: 刷新页签图标失败", e); }
   }
 }
@@ -114,7 +102,6 @@ export class TLTPlugin extends Plugin {
   store: Store;
   /** 重画日记块的节流定时器 */
   private dailyTimer: number | null = null;
-  private hub = { publish: "", sync: "", lastSync: "", lastResult: "", lastError: "" };
   /** 已注册的命令 + 取名字的函数：切语言时原地改名，不用重载插件 */
   private cmdNames: { cmd: { name: string }; full: () => string }[] = [];
   private settingTab?: TLTSettingTab;
@@ -200,7 +187,7 @@ export class TLTPlugin extends Plugin {
 
     // 视图页签的标题来自 getDisplayText()，Obsidian 只在建标签时读一次；
     // 不显式刷新，切完语言页签还挂着旧语言的名字。
-    for (const type of [VIEW_TYPE_WORKBENCH, VIEW_TYPE_MESSAGES]) {
+    for (const type of [VIEW_TYPE_WORKBENCH]) {
       for (const leaf of this.app.workspace.getLeavesOfType(type)) {
         const l = leaf as unknown as {
           updateHeader?: () => void;
@@ -298,11 +285,6 @@ export class TLTPlugin extends Plugin {
       this.settings.appliedRoot = this.settings.root;   // 老数据没有这个字段：以当前根目录为准
       await this.saveSettings();
     }
-    if (!this.settings.publisherName) {
-      // 发布者名默认取库名：订阅的人能看出"这是谁的源"，也是自订阅判断的依据
-      this.settings.publisherName = this.vaultName();
-      await this.saveSettings();
-    }
     await this.migrateFolderDefaults();
     this.store.settings = this.settings;
     setLanguage(this.settings.language);
@@ -315,30 +297,39 @@ export class TLTPlugin extends Plugin {
       this.refreshSettingOptions();     // crew 变了 / 首次 load 恰好没读到人 → 设置页的候选要跟着重算
     };
 
+    // 老目标格式一次性整理（名称 + [desc:: 说明] → 关键词 + 内容）；改了会先备份原文件
+    if (!this.settings.goalsMerged) {
+      try {
+        const r = await this.store.migrateGoalsFormat();
+        this.settings.goalsMerged = true;
+        await this.saveSettings();
+        if (r.changed) {
+          new Notice(T("目标文件已整理成「关键词 + 内容」一行一个{b}", {
+            b: r.backup ? T("，原文件备份为 {f}", { f: r.backup }) : "",
+          }), 6000);
+        }
+      } catch (e) {
+        console.error("TLT: 目标格式迁移失败（下次启动再试）", e);
+      }
+    }
+
     registerTltIcons();
 
     this.registerView(VIEW_TYPE_WORKBENCH, (leaf: WorkspaceLeaf) => new WorkbenchView(leaf, this));
-    this.registerView(VIEW_TYPE_MESSAGES, (leaf: WorkspaceLeaf) => new MessagesView(leaf, this));
-    this.registerView(VIEW_TYPE_PANEL, (leaf: WorkspaceLeaf) => new OverviewPanelView(leaf, this));
 
     this.addRibbonIcon("activity", T("时间线工作台"), () => { void this.activateWorkbench(); });
 
     this.cmd("open-workbench", "打开工作台", () => { void this.activateWorkbench(); });
-    this.cmd("open-messages", "打开消息中心（独立页）", () => { void this.activateMessages(); });
-    this.cmd("open-panel", "打开/关闭 TLT 概览面板（右侧栏）", () => { void this.togglePanel(); });
     const refresh = () => this.refreshAll();
     // —— 快捷命令（原生，不依赖 QuickAdd）——
-    this.cmd("quick-menu", "快捷命令…", () => quickMenuFlow(this.app, this.store, refresh, { workbench: () => this.activateWorkbench(), messages: () => this.activateMessages() }));
+    this.cmd("quick-menu", "快捷命令…", () => quickMenuFlow(this.app, this.store, refresh, { workbench: () => this.activateWorkbench() }));
     this.cmd("new-task", "登记任务", () => taskRegisterFlow(this.app, this.store, refresh));
     this.cmd("new-idea", "随手记", () => quickIdeaFlow(this.app, this.store, refresh));
-    this.cmd("new-message", "新建消息", () => newMessageFlow(this.app, this.store, refresh));
     this.cmd("new-project", "新建项目", () => newProjectFlow(this.app, this.store, refresh));
     this.cmd("new-milestone", "新建里程碑", () => { void newMilestoneFlow(this.app, this.store, refresh); });
     this.cmd("archive-project", "归档项目", () => { void archiveProjectFlow(this.app, this.store, refresh); });
     this.cmd("delete-task", "删除任务", () => { void deleteTaskFlow(this.app, this.store, refresh); });
     this.cmd("toggle-theme", "切换明暗", () => this.toggleTheme());
-    this.cmd("hub-publish", "推送到发布服务", () => { void this.publishAll(); });
-    this.cmd("hub-sync", "从拉取服务同步", () => { void this.syncAll(); });
 
     registerDailyBlocks(this);
 
@@ -381,33 +372,13 @@ export class TLTPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => { void this.refreshDailyBlocks(); }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       const type = leaf?.view?.getViewType?.();
-      if (type !== VIEW_TYPE_WORKBENCH && type !== VIEW_TYPE_MESSAGES) return;
+      if (type !== VIEW_TYPE_WORKBENCH) return;
       this.clearFileSidePanels();
     }));
 
     // 重启后 Obsidian 会恢复上次打开的视图，那时 store 还是空的；数据读完必须补一次重画。
     // 这一步绝不能把 onload 带崩：视图自己出问题不该让插件「加载失败」。
     try { this.refreshAll(); } catch (e) { console.error("TLT: 首次刷新失败", e); }
-    this.setupTimers();
-  }
-
-  /** 自动同步 / 自动推送：改设置或重启都会先清掉旧定时器再按当前值重建 */
-  private timers: number[] = [];
-  setupTimers() {
-    this.timers.forEach((id) => window.clearInterval(id));
-    this.timers = [];
-    const sync = Number(this.settings.autoSyncMin) || 0;
-    const push = Number(this.settings.autoPushMin) || 0;
-    if (sync > 0) {
-      const id = window.setInterval(() => { void this.syncAll(true); }, sync * 60_000);
-      this.registerInterval(id);
-      this.timers.push(id);
-    }
-    if (push > 0) {
-      const id = window.setInterval(() => { void this.publishAll(true); }, push * 60_000);
-      this.registerInterval(id);
-      this.timers.push(id);
-    }
   }
 
   onunload() {
@@ -420,6 +391,16 @@ export class TLTPlugin extends Plugin {
   async loadSettings() {
     const saved = (await this.loadData()) as Partial<Settings> | null;
     this.settings = { ...DEFAULTS, ...saved };
+    // 新增的路径项（如 goalsFile）在老 data.json 里还没有：**别吞 DEFAULT 里的那串**——
+    // 默认值是按"库根目录"写的（TLT/goals.md），而老库的根目录常常是 Atlas / 90-插件运营区；
+    // 直接吞默认会把新文件写到 `<库根>/TLT/...` 这种错地方（用户报"目标保存不了"就是这个）。
+    // 口径：缺项一律跟着**用户自己的根目录**派生（和点「更新」时的算法一致）。
+    const derived = pathsFromRoot(this.settings.root || "") as unknown as Record<string, string>;
+    (PATH_KEYS as readonly string[]).forEach((k) => {
+      if (!saved || !(saved as Record<string, unknown>)[k]) {
+        (this.settings as unknown as Record<string, string>)[k] = derived[k] || "";
+      }
+    });
     // 老版本的排序是项目/里程碑/任务共用一份：一次性摊到三份上，之后各排各的
     if (saved && !saved.sortProjects && !saved.sortMilestones && !saved.sortTasks && (saved.sortBy || saved.sortDir)) {
       const by = saved.sortBy || "name";
@@ -427,12 +408,6 @@ export class TLTPlugin extends Plugin {
       this.settings.sortProjects = { ...legacy };
       this.settings.sortMilestones = { ...legacy };
       this.settings.sortTasks = { ...legacy };
-    }
-    // 迁移：以前"发布服务地址"配在设置里，现在改成发布时填一次并记住。
-    // 老库升级后把旧值接过来，否则已发布源的订阅地址会显示成空白。
-    if (!this.settings.lastHub && this.settings.hubPublish) {
-      this.settings.lastHub = String(this.settings.hubPublish).replace(/\/$/, "");
-      await this.saveSettings();
     }
   }
   async saveSettings() {
@@ -542,7 +517,7 @@ export class TLTPlugin extends Plugin {
     }
   }
 
-  /** 库名：发布者名的默认值（拿不到就退回插件名） */
+  /** 库名（拿不到就退回插件名） */
   vaultName(): string {
     const v = this.app.vault as unknown as { getName?: () => string };
     try { return v.getName?.() || this.manifest.name || "tlt"; } catch { return this.manifest.name || "tlt"; }
@@ -589,58 +564,6 @@ export class TLTPlugin extends Plugin {
     new Notice({ light: T("浅色"), dark: T("深色"), auto: T("跟随系统") }[this.settings.theme]);
   }
 
-  /* ---------- Hub ---------- */
-
-  hubState() {
-    return {
-      publish: this.settings.lastHub ?? "",
-      sync: "",
-      lastSync: this.hub.lastSync,
-      lastResult: this.hub.lastResult,
-      lastError: this.hub.lastError,
-      syncMin: this.settings.autoSyncMin,
-      pushMin: this.settings.autoPushMin,
-    };
-  }
-  setHubState(patch: Partial<typeof this.hub>) { this.hub = { ...this.hub, ...patch }; }
-
-  async publishAll(silent = false) {
-    const mine = this.store.feeds.filter((f) => f.mine);
-    if (!mine.length) { new Notice(T("没有我发布的源")); return; }
-    try {
-      let total = 0;
-      let skipped = 0;
-      for (const f of mine) {
-        const hub = f.hub || this.settings.lastHub || "";
-        if (!hub) { skipped += 1; continue; }          // 没填过地址的源跳过（在右栏手动推一次即可记住）
-        const r = await this.store.publishFeed(f, hub);
-        total += r.count || 0;
-      }
-      if (skipped) new Notice(T("{n} 个源还没记住发布地址：在右栏手动推一次就会记住", { n: skipped }), 5000);
-      this.setHubState({ lastResult: `推送 ${mine.length} 个源 / ${total} 条`, lastError: "" });
-      if (!silent) new Notice(`已推送 ${mine.length} 个源（${total} 条）`);
-      this.refreshAll();
-    } catch (e) {
-      const msg = errMsg(e);
-      this.setHubState({ lastError: T("推送失败：") + msg });
-      new Notice(T("推送失败：") + msg);
-    }
-  }
-
-  async syncAll(silent = false) {
-    try {
-      const r = await this.store.syncSubscriptions();
-      const stamp = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-      this.setHubState({ lastSync: stamp, lastResult: `新增 ${r.added} 条`, lastError: r.failed.length ? `${r.failed.length} 个源拉取失败` : "" });
-      if (!silent) new Notice(`同步完成：新增 ${r.added} 条${r.failed.length ? `，${r.failed.length} 个源没拉到` : ""}`);
-      this.refreshAll();
-    } catch (e) {
-      const msg = errMsg(e);
-      this.setHubState({ lastError: T("同步失败：") + msg });
-      new Notice(T("同步失败：") + msg);
-    }
-  }
-
   /* ---------- 视图 ---------- */
 
   async activateWorkbench() {
@@ -653,80 +576,12 @@ export class TLTPlugin extends Plugin {
     await workspace.revealLeaf(leaf);
   }
 
-  /** 工作台当前选中的项目：概览面板跟着它过滤 */
-  activeProject: string | null = null;
-  setActiveProject(p: string | null) {
-    if (this.activeProject === p) return;
-    this.activeProject = p;
-    for (const l of this.app.workspace.getLeavesOfType(VIEW_TYPE_PANEL)) {
-      const v = l.view as unknown as { render?: () => Promise<void> | void };
-      try { void v.render?.(); } catch (e) { console.error("TLT: 面板刷新失败", e); }
-    }
-  }
-
-  /** 面板上的「全部工作」：插件状态 + 工作台视图一起清（只清一边，视图重新渲染就会把筛选带回来） */
-  async clearActiveProject() {
-    this.setActiveProject(null);
-    for (const l of this.app.workspace.getLeavesOfType(VIEW_TYPE_WORKBENCH)) {
-      const v = l.view as unknown as { focusOn?: (o: { proj?: string | null }) => Promise<void> | void };
-      try { await v.focusOn?.({ proj: null }); } catch (e) { console.error("TLT: 清筛选失败", e); }
-    }
-  }
-
-  /**
-   * 右侧栏的 TLT 概览面板：开着就关，关着就开。
-   * 注意：**不能拿"已有的那个右侧叶子"来换视图**——那里通常挂着别的插件（比如 pickme）的面板，
-   * 换掉等于把人家拆了，而某些插件会自己再弹回来，用户看到的就是"打开 TLT 却显示别人的内容"。
-   * 所以：优先新建一个右侧叶子（getRightLeaf(true)），换完还要校验真的换上了。
-   */
-  async togglePanel() {
-    const { workspace } = this.app;
-    const open = workspace.getLeavesOfType(VIEW_TYPE_PANEL);
-    if (open.length) { for (const l of open) l.detach(); return; }
-
-    const tryOpen = async (leaf: WorkspaceLeaf | null) => {
-      if (!leaf) return false;
-      try {
-        await leaf.setViewState({ type: VIEW_TYPE_PANEL, active: true });
-      } catch (e) {
-        console.error("TLT: 打开概览面板失败", e);
-        return false;
-      }
-      const type = leaf.view?.getViewType?.();
-      if (type !== VIEW_TYPE_PANEL) return false;
-      // 右侧栏如果被收起来了，叶子开出来也是看不见的——先把它展开再 reveal
-      const split = (workspace as unknown as { rightSplit?: { expand?: () => void } }).rightSplit;
-      try { split?.expand?.(); } catch (e) { console.error("TLT: 展开右侧栏失败", e); }
-      await workspace.revealLeaf(leaf);
-      return true;
-    };
-
-    // ① 右侧栏新建一个叶子（不碰别人的面板）
-    if (await tryOpen(workspace.getRightLeaf(true))) return;
-    // ② 右侧实在开不出来（右侧栏被收起来了之类）：退回主区开一个页签，别静默失败
-    if (await tryOpen(workspace.getLeaf("tab"))) {
-      new Notice(T("右侧栏开不出来，概览面板先开在主区了"));
-      return;
-    }
-    new Notice(T("概览面板没打开：这个窗口可能不支持分屏"));
-  }
-
-  async activateMessages() {
-    const { workspace } = this.app;
-    let leaf = workspace.getLeavesOfType(VIEW_TYPE_MESSAGES)[0];
-    if (!leaf) {
-      leaf = workspace.getLeaf("tab");
-      await leaf.setViewState({ type: VIEW_TYPE_MESSAGES, active: true });
-    }
-    await workspace.revealLeaf(leaf);
-  }
-
   refreshAll() {
     void this.refreshDailyBlocks();
     const draw = (type: string) => {
       for (const l of this.app.workspace.getLeavesOfType(type)) {
         try {
-          const v = l.view as WorkbenchView | MessagesView;
+          const v = l.view as WorkbenchView;
           if (v && typeof v.render === "function") void v.render();
         } catch (e) {
           console.error("TLT: 刷新视图失败", e);   // 一个视图画不出来，不能连累别的
@@ -734,41 +589,12 @@ export class TLTPlugin extends Plugin {
       }
     };
     draw(VIEW_TYPE_WORKBENCH);
-    draw(VIEW_TYPE_MESSAGES);
-    draw(VIEW_TYPE_PANEL);
     void this.refreshDailyBlocks();
-  }
-
-  /* ---------- 示例数据 ---------- */
-
-  /** 测一下消息服务能不能通（发布端看 /feeds，订阅端看 /subscriptions） */
-  /** 探一下某个发布服务地址通不通（地址现在由发布弹窗给，不再来自设置） */
-  async pingHubUrl(hubUrl: string, silent = false) {
-    const kind = "publish" as const;
-    const base = (hubUrl || "").trim().replace(/\/$/, "");
-    const label = "发布服务";
-    if (!base) { if (!silent) new Notice(T("还没填发布服务地址")); return false; }
-    try {
-      const res = await requestUrl({
-        url: `${base}${kind === "publish" ? "/feeds" : "/subscriptions"}`,
-        method: "GET", throw: false,
-      });
-      if (res.status >= 400) { if (!silent) new Notice(`${label}返回 HTTP ${res.status}`); return false; }
-      const body = res.json as { feeds?: unknown[]; subs?: unknown[] };
-      const n = kind === "publish" ? (body.feeds?.length ?? 0) : (body.subs?.length ?? 0);
-      if (!silent) {
-        new Notice(kind === "publish" ? `发布服务通，已注册 ${n} 个源` : `拉取服务通，已订阅 ${n} 个源`);
-      }
-      return true;
-    } catch (e) {
-      if (!silent) new Notice(`${label}连不上：${errMsg(e)}`);
-      return false;
-    }
   }
 
   /**
    * 写入一份**虚构**的示例数据，方便先看界面。
-   * 这里的所有人名、项目、消息都是编的占位内容，不含任何真实信息。
+   * 这里的所有人名和项目都是编的占位内容，不含任何真实信息。
    * 已存在的文件一律不覆盖。
    */
   async seedDemo() {
@@ -793,20 +619,6 @@ export class TLTPlugin extends Plugin {
   - [ ] 这是子步骤，用两格缩进
   - [ ] 勾选会写回这一行
 - [ ] 示例任务：没有里程碑的也可以 📅 ${d} [est:: 0.5] [owner:: [[张三]]]
-`);
-
-    await w(`${s.feedsFolder}/我的消息源.md`, `---
-title: 我的消息源
-owner: me
-mine: true
-cadence: 随手发
-desc: 我发布出去的动态
----
-
-# 我的消息源
-
-- ${d} 示例消息：这条会出现在消息中心 [star:: true]
-  > 正文写在缩进的引用里，可以留空。
 `);
 
     await w(`${s.logsFolder}/${d.slice(0, 7)}.md`, `# 记录 ${d.slice(0, 7)}
@@ -846,7 +658,7 @@ desc: 我发布出去的动态
     // 判断某一项现在是不是「从某个根目录派生出来的」：只要它等于派生尾巴
     // （`TLT/tasks` 或 `<任意>/TLT/tasks`）就认为可以跟着根目录走；
     // 完全自定的路径（如 `乱写的/任务`）才保留。
-    const isDerived = (value: string, tail: string) => value === tail || value.endsWith(`/${tail}`);
+    const isDerived = (value: string, tail: string) => !value || value === tail || value.endsWith(`/${tail}`);   // 缺项（老库还没这个字段）也当派生
     const tails = pathsFromRoot("");            // TLT/tasks、TLT/crew…（不含根目录前缀的尾巴）
     let moved = 0, kept = 0;
     PATH_KEYS.forEach((k) => {
@@ -940,8 +752,8 @@ desc: 我发布出去的动态
   planMove(old: TLTSettings): { from: string; to: string }[] {
     const s = this.settings;
     const out: { from: string; to: string }[] = [];
-    const folders: ("tasksFolder" | "teamFolder" | "feedsFolder" | "logsFolder")[] =
-      ["tasksFolder", "teamFolder", "feedsFolder", "logsFolder"];
+    const folders: ("tasksFolder" | "teamFolder" | "logsFolder")[] =
+      ["tasksFolder", "teamFolder", "logsFolder"];
     for (const k of folders) {
       const from = old[k] || "";
       const to = s[k] || "";
@@ -1007,10 +819,9 @@ export class TLTSettingTab extends PluginSettingTab {
       },
     });
     const pick = (
-      key: "defaultPeriod" | "autoSyncMin" | "autoPushMin" | "theme" | "language" | "dayTaskScope" | "recentDays" | "whoAmI" | "mcpBind",
+      key: "defaultPeriod" | "theme" | "language" | "dayTaskScope" | "recentDays" | "whoAmI" | "mcpBind",
       name: string, desc: string, options: Record<string, string>,
     ): SettingDefinition => ({ name: t(name), desc: t(desc), control: { type: "dropdown", key, options } });
-    const every = { "0": t("关闭"), "5": t("5 分钟"), "15": t("15 分钟"), "30": t("30 分钟"), "60": t("1 小时") };
     const d = DEFAULTS;
 
     return [
@@ -1021,11 +832,10 @@ export class TLTSettingTab extends PluginSettingTab {
       {
         type: "group", heading: t("目录"),
         items: [
-          folder("root", T("根目录"), T("TLT 目录放在这里：下面六项都在它的 TLT 子目录下；留空表示放在库根目录（即 TLT/）。输入只做记录，点右边的「更新」才真正生效（重建六项路径 + 把数据搬过去）。"), d.root),
+          folder("root", T("根目录"), T("TLT 目录放在这里：下面五项都在它的 TLT 子目录下；留空表示放在库根目录（即 TLT/）。输入只做记录，点右边的「更新」才真正生效（重建五项路径 + 把数据搬过去）。"), d.root),
           { name: t("更新"), desc: t("按当前设置重建六个路径，并把旧位置的数据搬过来；目标已有同名文件时才会问你。"), action: () => { void this.alignAndNotify(); } },
           folder("tasksFolder", T("任务目录"), T("一个项目一个文件，## 小节是里程碑，任务一行一条。"), d.tasksFolder),
           folder("teamFolder", T("人员目录"), T("一人一个文件，frontmatter 写 role / capacity / days / skills。"), d.teamFolder),
-          folder("feedsFolder", T("消息源目录"), T("一个源一个文件，正文列表一行一条消息。"), d.feedsFolder),
           folder("logsFolder", T("记录目录"), T("按月一个文件，正文用 ## 日期 分节。"), d.logsFolder),
           text("ideasFile", T("随手记文件"), T("单文件，一行一条。"), d.ideasFile),
           text("tagsFile", T("标签库文件"), T("单文件，一行一个标签。"), d.tagsFile),
@@ -1046,7 +856,7 @@ export class TLTSettingTab extends PluginSettingTab {
             T("日历日视图右侧那个清单（标题「这天要做的」）的口径。只影响日历日程怎么显示，和下面的统计口径（占比周期、饱和度）不是一回事。"),
             { due: t("今天截止的（默认）"), span: t("开展中的（跨天任务每天都算）") }),
           { name: t("任务页签上显示数量"),
-            desc: t("像消息提醒一样，在「任务」页签右上角标出「今天到期 + 逾期」的未完成条数。不想看就关掉（默认开）。"),
+            desc: t("像未读角标一样，在「任务」页签右上角标出「今天到期 + 逾期」的未完成条数。不想看就关掉（默认开）。"),
             control: { type: "toggle", key: "taskBadge", defaultValue: true } },
         ],
       },
@@ -1055,14 +865,6 @@ export class TLTSettingTab extends PluginSettingTab {
         items: [
           pick("defaultPeriod", T("默认占比周期"), T("占比与饱和度的默认口径，界面上随时可切。"),
             { w: t("本周"), m: t("本月"), q: t("本季度") }),
-        ],
-      },
-      {
-        type: "group", heading: t("消息服务"),
-        items: [
-
-          pick("autoSyncMin", T("自动同步间隔"), T("按这个间隔自动拉取订阅的源。"), every),
-          pick("autoPushMin", T("自动推送间隔"), T("按这个间隔把我发布的源推上去。"), every),
         ],
       },
       {
@@ -1093,8 +895,6 @@ export class TLTSettingTab extends PluginSettingTab {
       {
         type: "group", heading: t("维护"),
         items: [
-          { name: t("推送到发布服务"), desc: t("立刻把所有「我发布的源」推一遍。"), action: () => { void this.plugin.publishAll(); } },
-          { name: t("从拉取服务同步"), desc: t("立刻拉取一次订阅的源。"), action: () => { void this.plugin.syncAll(); } },
           { name: t("生成示例数据"), desc: t("写一份虚构的样例（人名和项目都是编的），方便先看界面。已存在的文件不覆盖。"), action: () => { void this.plugin.seedDemo(); } },
           { name: t("版本"), desc: this.versionLine() },
         ],
@@ -1224,7 +1024,6 @@ export class TLTSettingTab extends PluginSettingTab {
     }
     if (key === "theme") this.plugin.applyTheme();
     if (key === "language") { setLanguage(asText(value)); this.plugin.relabel(); }
-    if (key === "autoSyncMin" || key === "autoPushMin") this.plugin.setupTimers();
   }
 
   /** 老版本客户端（< 1.13）只认 display()，转发到 renderSettings 以便内部重建这一页 */
@@ -1326,7 +1125,6 @@ export class TLTSettingTab extends PluginSettingTab {
         });
     folder("tasksFolder", t("任务目录"), t("一个项目一个文件，## 小节是里程碑，任务一行一条。"), d.tasksFolder);
     folder("teamFolder", t("人员目录"), t("一人一个文件，frontmatter 写 role / capacity / days / skills。"), d.teamFolder);
-    folder("feedsFolder", t("消息源目录"), t("一个源一个文件，正文列表一行一条消息。"), d.feedsFolder);
     folder("logsFolder", t("记录目录"), t("按月一个文件，正文用 ## 日期 分节。"), d.logsFolder);
     folder("ideasFile", t("随手记文件"), t("单文件，一行一条。"), d.ideasFile);
     folder("tagsFile", t("标签库文件"), t("单文件，一行一个标签。"), d.tagsFile);
@@ -1397,49 +1195,6 @@ export class TLTSettingTab extends PluginSettingTab {
           })
       );
 
-    /* ---------- 消息服务 ---------- */
-    new Setting(containerEl).setName(t("消息服务")).setHeading();
-    new Setting(containerEl)
-      .setName(t("发布者名称"))
-      .setDesc(t("订阅你消息源的人会看到这个名字，用来区分同名源。默认取库名。"))
-      .addText((tc) => tc
-        .setPlaceholder(p.vaultName())
-        .setValue(p.settings.publisherName || "")
-        .onChange((v) => { p.settings.publisherName = v.trim() || p.vaultName(); void p.saveSettings(); }));
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: T("服务是可选的：不填就完全离线，只用库内的 Markdown。发布端与订阅端可以是同一个地址（仓库里的 services-py 就是同进程同端口）。"),
-    });
-    const intervals = { "0": T("关闭"), "5": T("5 分钟"), "15": T("15 分钟"), "30": T("30 分钟"), "60": T("1 小时") };
-
-    new Setting(containerEl)
-      .setName(t("自动同步间隔"))
-      .setDesc(t("按这个间隔自动拉取订阅的源。"))
-      .addDropdown((dd) =>
-        dd.addOptions(intervals).setValue(String(p.settings.autoSyncMin))
-          .onChange((v) => { p.settings.autoSyncMin = Number(v); void p.saveSettings(); p.setupTimers(); })
-      );
-    new Setting(containerEl)
-      .setName(t("自动推送间隔"))
-      .setDesc(t("按这个间隔把我发布的源推上去。"))
-      .addDropdown((dd) =>
-        dd.addOptions(intervals).setValue(String(p.settings.autoPushMin))
-          .onChange((v) => { p.settings.autoPushMin = Number(v); void p.saveSettings(); p.setupTimers(); })
-      );
-    const hub = p.hubState();
-    new Setting(containerEl)
-      .setName(T("推送与同步"))
-      .setDesc(hub.lastSync
-        ? `上次同步 ${hub.lastSync} · ${hub.lastResult || "无变化"}${hub.lastError ? ` · ${hub.lastError}` : ""}`
-        : T("还没同步过。也可以点下面的按钮手动来一次。"))
-      .addButton((b) => b.setButtonText(T("推送我的源")).onClick(() => { void p.publishAll(); }))
-      .addButton((b) => b.setButtonText(T("同步订阅")).onClick(() => { void p.syncAll(); }))
-      .addButton((b) => b.setButtonText(T("测试连接")).onClick(() => { void this.testBoth(); }));
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: T("「测试连接」会分别请求发布服务的 /feeds 与拉取服务的 /subscriptions，只读、不改数据。"),
-    });
-
     /* ---------- 维护 ---------- */
     new Setting(containerEl).setName(t("MCP 服务")).setHeading();
     new Setting(containerEl)
@@ -1487,7 +1242,7 @@ export class TLTSettingTab extends PluginSettingTab {
     const store = p.store;
     new Setting(containerEl)
       .setName(T("当前读取"))
-      .setDesc(T("{a} 条任务 · {b} 条记录 · {c} 位成员 · {d} 个源（{e} 条消息）· {f} 条随手记", { a: store.tasks.length, b: store.logs.length, c: store.staff.length, d: store.feeds.length, e: store.feeds.reduce((n, f) => n + f.items.length, 0), f: store.ideas.length }));
+      .setDesc(T("{a} 条任务 · {b} 条记录 · {c} 位成员 · {d} 条随手记", { a: store.tasks.length, b: store.logs.length, c: store.staff.length, d: store.ideas.length }));
     this.footerVersion();
   }
 
@@ -1496,13 +1251,7 @@ export class TLTSettingTab extends PluginSettingTab {
     new Setting(this.containerEl).setName(t("版本")).setDesc(`TLT v${this.plugin.manifest.version} · Obsidian ${(this.app as unknown as { appVersion?: string }).appVersion ?? "?"}`);
   }
 
-  /** 测最近一次用的发布服务（地址不再来自设置，所以只测记住的那个） */
-  private async testBoth(): Promise<void> {
-    const hub = this.plugin.settings.lastHub || "";
-    if (!hub) { new Notice(T("还没有发布过：地址在「发布消息源…」弹窗里填一次就记住了")); return; }
-    const okPublish = await this.plugin.pingHubUrl(hub, true);
-    new Notice(T("发布服务 {u}：{s}", { u: hub, s: okPublish ? T("正常") : T("连不上") }));
-  }
+
 }
 
 // 模块一被加载就注册图标：Obsidian 恢复上次页签发生在 onload 之前/之间，早一步注册就不会画成兜底图标

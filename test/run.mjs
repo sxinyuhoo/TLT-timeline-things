@@ -74,20 +74,6 @@ t("新任务行：生成后能被解析回来", () => {
   assert.deepEqual(back.owners, ["我"]);
 });
 
-t("消息行", () => {
-  const m = d.parseMsgLine(
-    "- 2026-10-21 部门宣贯 [kind:: ask] [place:: 三楼会议室] [star:: true] [pin:: 九月复盘]",
-    "部门通知",
-    ["  > 领导要求本周内完成"]
-  );
-  assert.equal(m.date, "2026-10-21");
-  assert.equal(m.title, "部门宣贯");
-  assert.equal(m.kind, "ask");
-  assert.equal(m.place, "三楼会议室");
-  assert.equal(m.star, true);
-  assert.equal(m.pin, "九月复盘");
-  assert.equal(m.body, "领导要求本周内完成");
-});
 
 t("记录月文件：按 ## 日期分节", () => {
   const md = `# 记录 2026-10\n\n## 2026-10-20\n\n- 09:30–11:00 示例记录：核对口径 [proj:: 示例项目]\n  > 三处差异写进 V2\n- 11:00–11:40 需求对齐会 [extra:: true]\n\n## 2026-10-21\n\n- 14:00–15:00 评审 [proj:: TRC]\n`;
@@ -147,13 +133,6 @@ t("饱和度：人天 ÷ 可用人天", () => {
   assert.ok(Math.abs(s2.sum - 10.8) < 0.2, String(s2.sum));
 });
 
-t("订阅地址清洗", () => {
-  const c = d.cleanFeedUrl;
-  assert.equal(c("@url:`http://127.0.0.1:8787/feed?id=部门通知`"), "http://127.0.0.1:8787/feed?id=部门通知");
-  assert.equal(c("url: http://x/y"), "http://x/y");
-  assert.equal(c("  <http://127.0.0.1:8787/feed?id=a>  "), "http://127.0.0.1:8787/feed?id=a");
-  assert.equal(c("@URL：http://x"), "http://x");
-});
 
 t("想法语法：只用 # 标签", () => {
   const a = d.parseIdeaText("#论文 #测试 空间检索");
@@ -196,17 +175,5 @@ t("日期工具", () => {
   assert.equal(b.end, "2026-02-28");
 });
 
-t("消息：截止时间可空、结束时间可写可读", () => {
-  const line = d.newMsgLine({ title: "季度复盘", date: "2026-10-20", until: "2026-11-01", state: "ended", ended: "2026-10-24" });
-  assert.ok(line.includes("[until:: 2026-11-01]"), "应写入截止时间：" + line);
-  assert.ok(line.includes("[ended:: 2026-10-24]"), "应写入结束发布时间：" + line);
-  const back = d.parseMsgLine(line, "个人", []);
-  assert.equal(back.until, "2026-11-01", "截止时间要能读回");
-  assert.equal(back.ended, "2026-10-24", "结束时间要能读回");
-  assert.equal(back.state, "ended", "状态要能读回");
-  const open = d.newMsgLine({ title: "长期有效的事", date: "2026-10-20" });
-  assert.ok(!open.includes("[until::"), "没设截止就不该写这个字段：" + open);
-  assert.ok(!open.includes("[ended::"), "没结束就不该写结束时间：" + open);
-});
 
 console.log(`\n${pass} 项通过${process.exitCode ? "，有失败" : "，全部通过"}`);

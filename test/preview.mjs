@@ -49,11 +49,11 @@ EP.createEl = function (tag, o = {}) {
 };
 
 await esbuild.build({
-  stdin: { contents: `export { WorkbenchView } from "./src/views/workbench"; export { MessagesView } from "./src/views/messages"; export { OverviewPanelView } from "./src/views/panel"; export { renderDaily } from "./src/views/daily"; export { Store } from "./src/store"; export { TFile } from "obsidian"; export { TLTSettingTab } from "./src/main";`, resolveDir: process.cwd(), sourcefile: "p.ts", loader: "ts" },
+  stdin: { contents: `export { WorkbenchView } from "./src/views/workbench"; export { renderDaily } from "./src/views/daily"; export { Store } from "./src/store"; export { TFile } from "obsidian"; export { TLTSettingTab } from "./src/main";`, resolveDir: process.cwd(), sourcefile: "p.ts", loader: "ts" },
   bundle: true, format: "esm", platform: "node", outfile: "test/bundle.mjs",
   alias: { obsidian: "./test/obsidian-stub.ts" }, logLevel: "error",
 });
-const { WorkbenchView, MessagesView, OverviewPanelView, renderDaily, Store, TFile, TLTSettingTab } = await import("./bundle.mjs?" + Date.now());
+const { WorkbenchView, renderDaily, Store, TFile, TLTSettingTab } = await import("./bundle.mjs?" + Date.now());
 
 const now = new Date();
 const pad = (n) => String(n).padStart(2, "0");
@@ -242,24 +242,6 @@ await shot("month", "light", "preview-month-light");
 document.body.empty();
 document.body.className = "theme-dark";
 
-// 右侧栏概览面板（360px 宽）
-{
-  document.body.empty();
-  document.body.className = "theme-dark";
-  const v = new OverviewPanelView({ app }, plugin);
-  v.containerEl = document.createElement("div");
-  v.contentEl = document.createElement("div");
-  v.containerEl.appendChild(v.contentEl);
-  await v.onOpen();
-  const cssP = fs.readFileSync("styles.css", "utf8");
-  fs.writeFileSync("test/preview-panel.html", `<!doctype html><html><head><meta charset="utf-8"><style>
-  html,body{margin:0;height:100%;background:#07070A} body{padding:16px}
-  .frame{width:360px;height:768px;border-radius:12px;overflow:hidden;border:1px solid #26262E}
-  ${cssP}
-</style></head><body class="theme-dark"><div class="frame">${v.containerEl.innerHTML}</div></body></html>`);
-  console.log("wrote test/preview-panel.html");
-}
-
 // 日记块 tlt-daily（写在日记里的样子）
 {
   document.body.empty();
@@ -281,26 +263,6 @@ document.body.className = "theme-dark";
   console.log("wrote test/preview-daily.html");
 }
 
-async function msgShot(mode, theme, out) {
-  document.body.empty();
-  document.body.className = theme === "light" ? "theme-light" : "theme-dark";
-  const v = mount(MessagesView);
-  await v.onOpen();
-  v.mode = mode;
-  await v.render();
-  const inner = v.containerEl.innerHTML;
-  fs.writeFileSync(`test/${out}.html`, `<!doctype html><html><head><meta charset="utf-8"><style>
-  html,body{margin:0;height:100%;background:${theme === "light" ? "#E4E6ED" : "#07070A"}} body{padding:16px}
-  .frame{width:1248px;height:768px;border-radius:12px;overflow:hidden;border:1px solid ${theme === "light" ? "#D9DDE8" : "#26262E"}}
-  ${css}
-</style></head><body class="${theme === "light" ? "theme-light" : "theme-dark"}"><div class="frame">${inner}</div></body></html>`);
-  console.log("wrote", `test/${out}.html`);
-}
-
-await msgShot("card", "dark", "preview-messages");
-await msgShot("axis", "light", "preview-messages-axis");
-await msgShot("heat", "dark", "preview-messages-heat");
-await msgShot("bands", "dark", "preview-messages-bands");
 
 /* ---- 设置页 ---- */
 for (const theme of ["dark", "light"]) {

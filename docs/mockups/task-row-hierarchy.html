@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TLT · 任务页视觉层级（#29 原型）</title>
+<style>
+  :root{
+    --bg:#0E0E12; --bg2:#15151C; --surface:#1A1A23; --surface2:#20202B; --surface3:#262633;
+    --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.14); --line3:rgba(255,255,255,.22);
+    --ink:#E9EAEF; --ink2:#C2C3CE; --ink3:#A6A9B6; --ink4:#8A8E9C; --ink5:#6E7280;
+    --acc:#5B6CFF; --hot:#E5534B; --warn:#D9A05F; --ok:#4FB59A;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;
+    padding:18px 20px 26px}
+  h1{font-size:16px;margin:0 0 3px;font-weight:650;letter-spacing:-.01em}
+  .sub{color:var(--ink4);font-size:11.5px;margin-bottom:10px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--ink4);font-size:11px;margin-bottom:16px;
+    padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)}
+  .legend b{color:var(--ink2);font-weight:600}
+  .k{display:inline-flex;align-items:center;gap:5px}
+  .k i{width:2px;height:13px;border-radius:2px;background:var(--acc);display:inline-block}
+  .k i.hot{background:var(--hot)} .k i.dashed{background:transparent;border-left:2px dashed var(--ink5)}
+
+  .wrap{display:flex;gap:16px;align-items:stretch}
+  .pane{width:600px;flex:none;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 14px 16px;
+    display:flex;flex-direction:column}
+  .tag{display:inline-block;font-size:10.5px;color:var(--ink5);border:1px solid var(--line2);border-radius:999px;
+    padding:1px 8px;margin-bottom:6px}
+  .tag.rec{color:#E7E9FF;border-color:rgba(91,108,255,.45);background:rgba(91,108,255,.14)}
+  .pane h2{font-size:13px;margin:0 0 2px;font-weight:650}
+  .pane .why{color:var(--ink5);font-size:10.5px;margin:0 0 12px;min-height:30px}
+
+  /* ============ 现状（0.10.6）：胶囊 + 两行流式 ============ */
+  .now .grp{margin-bottom:12px}
+  .now .grp h3{font-size:12.5px;color:var(--ink3);font-weight:600;margin:0 0 6px;display:flex;gap:7px;align-items:center}
+  .now .grp h3 i{width:10px;height:10px;border-radius:2px;background:var(--acc)}
+  .now .grp h3 i.hot{background:var(--hot)}
+  .now .grp h3 em{font-style:normal;color:var(--ink5);font-size:11px}
+  .now .grp hr{border:0;border-top:1px solid var(--line);margin:0 0 4px}
+  .now .row{padding:8px 4px}
+  .now .row .l1{display:flex;align-items:center;gap:5px}
+  .now .cb{width:13px;height:13px;border:1.5px solid var(--line3);border-radius:4px;flex:none;margin-right:2px}
+  .now .dot{width:6px;height:6px;border-radius:50%;background:var(--warn);flex:none}
+  .now .t{font-size:14.5px;color:var(--ink)}
+  .now .l2{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:6px 0 0 20px;font-size:10.5px;color:var(--ink5)}
+  .now .pill{border:1px solid rgba(91,108,255,.35);color:#C7CDFF;border-radius:999px;padding:0 6px;font-size:10px}
+  .now .pct{color:var(--ink4)}
+
+  /* ============ A / B 共用的行骨架 ============ */
+  .rowx{display:grid;grid-template-columns:2px 18px minmax(0,1fr) 76px 38px;column-gap:10px;align-items:start;
+    padding:10px 6px;border-radius:8px;transition:background .12s}
+  .rowx:hover{background:var(--surface)}
+  .rowx .bar{margin-top:2px;width:2px;height:35px;border-radius:2px;background:var(--acc)}
+  .rowx .bar.hot{background:var(--hot)}
+  .rowx .bar.dashed{background:transparent;border-left:2px dashed var(--ink5);width:2px;height:34px}
+  .rowx .ring{width:18px;height:18px;margin-top:4px;border-radius:50%;border:1.5px solid var(--line3)}
+  .rowx .main{min-width:0}
+  .rowx .tt{font-size:13.5px;font-weight:600;color:var(--ink);letter-spacing:-.005em;line-height:1.35;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .rowx .tt.dim{color:var(--ink3);font-weight:550}
+  .rowx .note{font-size:11px;color:var(--ink3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rowx .meta{font-size:10.5px;color:var(--ink4);margin-top:5px;display:flex;gap:0;align-items:center;white-space:nowrap;overflow:hidden}
+  .rowx .meta span{padding-right:8px;margin-right:8px;position:relative}
+  .rowx .meta span:not(:last-child)::after{content:"";position:absolute;right:0;top:50%;width:1px;height:9px;
+    transform:translateY(-50%);background:var(--line2)}
+  .rowx .date{font-size:11px;color:var(--ink3);text-align:right;font-variant-numeric:tabular-nums;padding-top:5px}
+  .rowx .date.late{color:var(--hot)}
+  .rowx .est{font-size:10.5px;color:var(--ink4);text-align:right;font-variant-numeric:tabular-nums;padding-top:6px}
+
+  /* A：保留组卡片外框 */
+  .va .grp{border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-bottom:9px;overflow:hidden}
+  .va .grp h3{display:flex;align-items:center;gap:7px;margin:0;padding:8px 12px;font-size:11.5px;font-weight:650;
+    color:var(--ink2);letter-spacing:.02em;border-bottom:1px solid var(--line)}
+  .va .grp h3 em{font-style:normal;color:var(--ink5);font-weight:500;font-size:10.5px;margin-left:auto}
+  .va .body{padding:3px 6px 6px}
+
+  /* B：通栏 + 组头当分隔带 */
+  .vb .band{display:flex;align-items:baseline;gap:9px;padding:14px 6px 7px;margin-top:2px}
+  .vb .band h3{margin:0;font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--ink3)}
+  .vb .band .cnt{font-size:10.5px;color:var(--ink5);font-variant-numeric:tabular-nums}
+  .vb .band .rule{flex:1;height:1px;background:var(--line);margin-bottom:4px}
+  .vb .band:first-child{padding-top:4px}
+  .vb .rowx{padding:11px 6px}
+  .vb .tt{font-size:14px}
+
+  footer{margin-top:18px;color:var(--ink5);font-size:11px;line-height:1.7;max-width:1840px}
+  footer b{color:var(--ink2)}
+</style>
+</head>
+<body>
+<h1>任务页视觉层级 · 三套对照（#29「任务与其他信息有区分度」）</h1>
+<div class="sub">同一批真任务，只改「信息怎么排」，不改功能。三张图并排看，行高、字号、留白、右侧是否成列，是唯一的变量。</div>
+
+<div class="legend">
+  <span class="k"><i></i><b>实心竖条</b> 开展中</span>
+  <span class="k"><i class="hot"></i><b>红条</b> 逾期</span>
+  <span class="k"><i class="dashed"></i><b>虚条</b> 未开始</span>
+  <span class="k"><b>第一行大字</b> 任务名（唯一的主信息）</span>
+  <span class="k"><b>第二行浅灰</b> 备注／记录正文（能省则省）</span>
+  <span class="k"><b>第三行更淡</b> 项目 · 里程碑 · 负责人（点分隔，不再用胶囊）</span>
+  <span class="k"><b>右侧两列</b> 截止日 / 人天，定宽右对齐，跨行成列</span>
+</div>
+
+<div class="wrap">
+
+  <!-- ===================== 现状 ===================== -->
+  <div class="pane now">
+    <span class="tag">现状 0.10.6</span>
+    <h2>一板一眼：每行都满</h2>
+    <p class="why">标题 14.5px 与标签 10px 挤在两行里，日期／百分比／负责人跟着标签长度左右漂，右侧不成列 —— 这就是「白纸写满字」的来源。</p>
+
+    <div class="grp">
+      <h3><i class="hot"></i>本月逾期 <em>0</em></h3>
+      <hr>
+      <div style="color:var(--ink5);font-size:11px;padding:4px 4px 10px">没有</div>
+    </div>
+
+    <div class="grp">
+      <h3><i></i>本月要做 <em>10</em></h3>
+      <hr>
+      <div class="row">
+        <div class="l1"><span class="cb"></span><span class="dot"></span><span class="t">优化UI设计，任务与其他信息有区分度</span></div>
+        <div class="l2"><span class="pill">timeline-things 插件研发</span><span>12-31</span><span class="pct">25%</span><span>我</span></div>
+      </div>
+      <div class="row">
+        <div class="l1"><span class="cb"></span><span class="t">多模态内容统一检索工具工具化</span></div>
+        <div class="l2"><span class="pill">mvlab omniwise</span><span class="pill">知识库</span><span>12-17</span><span class="pct">50%</span><span>胡昕宇</span><span>杨道材</span></div>
+      </div>
+      <div class="row">
+        <div class="l1"><span class="cb"></span><span class="t">完成通行能力的可视化</span></div>
+        <div class="l2"><span class="pill">mvlab 交通核心算法研发</span><span class="pill">交通瓶颈识别</span><span>12-25</span><span class="pct">0%</span><span>汪腾霄</span></div>
+      </div>
+      <div class="row">
+        <div class="l1"><span class="cb"></span><span class="dot"></span><span class="t">26Q4 AI 分享</span></div>
+        <div class="l2"><span class="pill">mvlab 运营管理</span><span>12-18</span><span>我</span></div>
+      </div>
+    </div>
+
+    <div class="grp">
+      <h3><i></i>待排期 <em>3</em></h3>
+      <hr>
+      <div class="row">
+        <div class="l1"><span class="cb"></span><span class="t">固定周期任务管理功能</span></div>
+        <div class="l2"><span class="pill">timeline-things 插件研发</span><span>12-27</span><span>我</span></div>
+      </div>
+      <div class="row">
+        <div class="l1"><span class="cb"></span><span class="t">增加一个打卡模块，限定开始和截止日期，每天进行打卡</span></div>
+        <div class="l2"><span class="pill">timeline-things 插件研发</span><span>12-31</span><span>我</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 方案 A ===================== -->
+  <div class="pane va">
+    <span class="tag">方案 A · 卡片式（Hermes 定时任务那种）</span>
+    <h2>每行一张小卡，组有外框</h2>
+    <p class="why">行距最松、最「有气质」，但一组十行就有十个外框，长列表会显得碎，扫读时视线被框打断。</p>
+
+    <div class="grp">
+      <h3>本月逾期 <em>0 条</em></h3>
+      <div class="body"><div style="color:var(--ink5);font-size:11px;padding:7px 6px">没有</div></div>
+    </div>
+
+    <div class="grp">
+      <h3>本月要做 <em>10 条</em></h3>
+      <div class="body">
+        <div class="rowx"><span class="bar"></span><span class="ring"></span>
+          <span class="main"><span class="tt">优化UI设计，任务与其他信息有区分度</span>
+            <span class="note">参考 Hermes 定时任务：标题大、提示词小、右侧配置独立</span>
+            <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+          <span class="date">12-31</span><span class="est">3 人天</span></div>
+
+        <div class="rowx"><span class="bar"></span><span class="ring"></span>
+          <span class="main"><span class="tt">多模态内容统一检索工具工具化</span>
+            <span class="meta"><span>mvlab omniwise</span><span>知识库</span><span>胡昕宇 · 杨道材</span></span></span>
+          <span class="date">12-17</span><span class="est">5 人天</span></div>
+
+        <div class="rowx"><span class="bar"></span><span class="ring"></span>
+          <span class="main"><span class="tt">完成通行能力的可视化</span>
+            <span class="meta"><span>mvlab 交通核心算法研发</span><span>交通瓶颈识别</span><span>汪腾霄</span></span></span>
+          <span class="date">12-25</span><span class="est">10 人天</span></div>
+
+        <div class="rowx"><span class="bar"></span><span class="ring"></span>
+          <span class="main"><span class="tt">26Q4 AI 分享</span>
+            <span class="meta"><span>mvlab 运营管理</span><span>我</span></span></span>
+          <span class="date">12-18</span><span class="est">2 人天</span></div>
+      </div>
+    </div>
+
+    <div class="grp">
+      <h3>待排期 <em>3 条</em></h3>
+      <div class="body">
+        <div class="rowx"><span class="bar dashed"></span><span class="ring"></span>
+          <span class="main"><span class="tt dim">固定周期任务管理功能</span>
+            <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+          <span class="date">12-27</span><span class="est">1 人天</span></div>
+
+        <div class="rowx"><span class="bar dashed"></span><span class="ring"></span>
+          <span class="main"><span class="tt dim">增加一个打卡模块，限定开始和截止日期，每天打卡</span>
+            <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+          <span class="date">12-31</span><span class="est">2 人天</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 方案 B ===================== -->
+  <div class="pane vb">
+    <span class="tag rec">方案 B · 通栏 + 组头分隔带（推荐）</span>
+    <h2>去掉框，用留白和字号分层</h2>
+    <p class="why">外框只保留在「组头」那一条浅带上，行与行之间靠 22px 留白分开；标题提到 14px/600，其余全部降级到 10.5–11px。长列表依然连续，扫读不被框切断。</p>
+
+    <div class="band"><h3>本月逾期</h3><span class="cnt">0</span><span class="rule"></span></div>
+    <div style="color:var(--ink5);font-size:11px;padding:2px 6px 6px">没有</div>
+
+    <div class="band"><h3>本月要做</h3><span class="cnt">10</span><span class="rule"></span></div>
+    <div class="rowx"><span class="bar"></span><span class="ring"></span>
+      <span class="main"><span class="tt">优化UI设计，任务与其他信息有区分度</span>
+        <span class="note">参考 Hermes 定时任务：标题大、提示词小、右侧配置独立</span>
+        <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+      <span class="date">12-31</span><span class="est">3 人天</span></div>
+    <div class="rowx"><span class="bar"></span><span class="ring"></span>
+      <span class="main"><span class="tt">多模态内容统一检索工具工具化</span>
+        <span class="meta"><span>mvlab omniwise</span><span>知识库</span><span>胡昕宇 · 杨道材</span></span></span>
+      <span class="date">12-17</span><span class="est">5 人天</span></div>
+    <div class="rowx"><span class="bar"></span><span class="ring"></span>
+      <span class="main"><span class="tt">完成通行能力的可视化</span>
+        <span class="meta"><span>mvlab 交通核心算法研发</span><span>交通瓶颈识别</span><span>汪腾霄</span></span></span>
+      <span class="date">12-25</span><span class="est">10 人天</span></div>
+    <div class="rowx"><span class="bar"></span><span class="ring"></span>
+      <span class="main"><span class="tt">26Q4 AI 分享</span>
+        <span class="meta"><span>mvlab 运营管理</span><span>我</span></span></span>
+      <span class="date">12-18</span><span class="est">2 人天</span></div>
+
+    <div class="band"><h3>待排期</h3><span class="cnt">3</span><span class="rule"></span></div>
+    <div class="rowx"><span class="bar dashed"></span><span class="ring"></span>
+      <span class="main"><span class="tt dim">固定周期任务管理功能</span>
+        <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+      <span class="date">12-27</span><span class="est">1 人天</span></div>
+    <div class="rowx"><span class="bar dashed"></span><span class="ring"></span>
+      <span class="main"><span class="tt dim">增加一个打卡模块，限定开始和截止日期，每天打卡</span>
+        <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+      <span class="date">12-31</span><span class="est">2 人天</span></div>
+    <div class="rowx"><span class="bar dashed"></span><span class="ring"></span>
+      <span class="main"><span class="tt dim">日历年度视图，增加任务回顾与盘点大屏指标</span>
+        <span class="meta"><span>timeline-things 插件研发</span><span>我</span></span></span>
+      <span class="date">12-31</span><span class="est">2 人天</span></div>
+  </div>
+
+</div>
+
+<footer>
+  <b>怎么读：</b>三张图是同一批任务，从左到右只改「排法」。看三处差别就行 —— ①任务名的字号是第一张的 1.4 倍、其余信息全降一级；②右侧「截止日／人天」从跟着标签漂，改成 76px + 38px 两列定宽，跨行对齐成一条竖线；③组的外框从「每行都有」退成「每组只有一条浅带」。<br>
+  <b>没做的部分：</b>没动日历、里程碑、人员页；没加新字段；筛选行与顶部统计照旧。这一版只解决「谁该显眼、谁该退后」。<br>
+  <b>要拍板的：</b>走 A 还是 B（我推荐 B）；「备注行」按上面的口径「有就显示一行、超出省略」，还是干脆只在悬停／详情里看。
+</footer>
+</body>
+</html>

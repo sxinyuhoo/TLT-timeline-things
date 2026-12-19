@@ -105,6 +105,8 @@ status: active
   fps.files["TLT/logs/2026-06.md"] = `## ${D(-2)}
 
 - 09:00–10:00 在办的活 [todo:: TLT/tasks/交通核心算法研发.md]
+  > 记了一笔：先按 A 方案推进
+  > 风险点：接口还没定
 `;
 }
 
@@ -198,10 +200,10 @@ await t("ping / 未知方法 / 坏 JSON", async () => {
   assert.equal(bad.status, 400);
   assert.equal(bad.json.error.code, -32700);
 });
-await t("tools/list：六个工具、名字齐、都有 schema", async () => {
+await t("tools/list：七个工具、名字齐、都有 schema", async () => {
   const r = await rpc("tools/list");
   const names = r.json.result.tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ["tlt_milestones", "tlt_overview", "tlt_people", "tlt_projects", "tlt_task", "tlt_tasks"]);
+  assert.deepEqual(names, ["tlt_milestones", "tlt_overview", "tlt_people", "tlt_projects", "tlt_schedule", "tlt_task", "tlt_tasks"]);
   for (const x of r.json.result.tools) {
     assert.equal(x.inputSchema.type, "object", `${x.name} 要有 inputSchema`);
     assert.ok(x.description && x.description.length > 10, `${x.name} 要有描述`);
@@ -319,7 +321,7 @@ await t("tlt_task：按 id 拿详情（备注 + 子项 + 日程）", async () =>
   const { data } = await call("tlt_task", { id });
   assert.equal(data.found, true);
   assert.equal(data.title, "在办的活");
-  assert.deepEqual(data.events, [{ date: D(-2), st: "09:00", en: "10:00" }]);
+  assert.deepEqual(data.events, [{ date: D(-2), st: "09:00", en: "10:00", note: "记了一笔：先按 A 方案推进\n风险点：接口还没定" }]);
   const note = await call("tlt_tasks", { text: "逾期没做" });
   const d2 = (await call("tlt_task", { id: note.data.tasks[0].id })).data;
   assert.ok(d2.note.includes("先打了一版基线"), "备注要带上");
@@ -395,6 +397,70 @@ await t("任务字段：排期日与计划时间段也在返回里", async () =>
   assert.equal(x.plan, D(1));
   assert.equal(x.st, "09:00");
   assert.equal(x.en, "10:00");
+});
+
+/* ---------------- 日程记录（TLT/logs）：tlt_schedule ---------------- */
+function fixture3() {
+  for (const k of Object.keys(fps.files)) delete fps.files[k];
+  fps.files["TLT/tasks/交通核心算法研发.md"] = `# 交通核心算法研发
+
+- [ ] 在办的活 🛫 ${D(-2)} 📅 ${D(5)}
+`;
+  fps.files["TLT/logs/2026-06.md"] = `## ${D(-5)}
+
+- 09:00–10:00 周会：对齐排期 [proj:: 交通核心算法研发] [who:: [[甲]]]
+  > 结论：先做 A
+- 11:00–12:00 随手记的整理
+
+## ${D(-2)}
+
+- 14:00–15:30 湖南算法信科测试
+  > 1. 评分要有区分度
+  > 2. 冲突消解没出结果，待解决
+- 16:00–17:00 在办的活 [todo:: TLT/tasks/交通核心算法研发.md] [who:: [[乙]]] [out:: [[测试报告]]]
+
+## ${D(0)}
+
+- 08:30–09:00 晨会 [who:: [[甲]], [[乙]]] [scope:: 工作]
+`;
+}
+fixture3();
+const { store: store3 } = await makeStore();
+plugin.store = store3;
+
+await t("tlt_schedule：默认全量、按日期+时间升序，未挂任务的记录也在", async () => {
+  const { data } = await call("tlt_schedule", {});
+  assert.equal(data.count, 5);
+  assert.deepEqual(data.entries.map((x) => x.title), ["周会：对齐排期", "随手记的整理", "湖南算法信科测试", "在办的活", "晨会"]);
+  const hn = data.entries.find((x) => x.title === "湖南算法信科测试");
+  assert.equal(hn.taskFile, undefined, "没挂任务的记录要有，且不硬凑 taskFile");
+});
+await t("tlt_schedule：日期区间 / 某一天 / 项目 / 人员 / 关键词", async () => {
+  const win = await call("tlt_schedule", { dateFrom: D(-2) });
+  assert.equal(win.data.count, 3);
+  const day = await call("tlt_schedule", { onDate: D(-2) });
+  assert.deepEqual(day.data.entries.map((x) => x.title), ["湖南算法信科测试", "在办的活"]);
+  const proj = await call("tlt_schedule", { project: "交通" });
+  assert.deepEqual(proj.data.entries.map((x) => x.title).sort(), ["周会：对齐排期", "在办的活"].sort(), "记录自己没写 proj 时按它挂的任务归属");
+  const who = await call("tlt_schedule", { owner: "甲" });
+  assert.deepEqual(who.data.entries.map((x) => x.title).sort(), ["周会：对齐排期", "晨会"].sort());
+  const kw = await call("tlt_schedule", { text: "湖南" });
+  assert.equal(kw.data.count, 1);
+});
+await t("tlt_schedule：只看挂了 / 没挂任务的 + 正文与产出物", async () => {
+  const off = await call("tlt_schedule", { linked: false });
+  assert.deepEqual(off.data.entries.map((x) => x.title).sort(), ["周会：对齐排期", "湖南算法信科测试", "随手记的整理", "晨会"].sort());
+  const on = await call("tlt_schedule", { linked: true });
+  assert.deepEqual(on.data.entries.map((x) => x.title), ["在办的活"]);
+  assert.deepEqual(on.data.entries[0].files, ["测试报告"]);
+  assert.equal(on.data.entries[0].taskFile, "TLT/tasks/交通核心算法研发.md");
+  const hn = (await call("tlt_schedule", { text: "湖南" })).data.entries[0];
+  assert.equal(hn.note, "1. 评分要有区分度\n2. 冲突消解没出结果，待解决", "记录正文要原样多行带出");
+  assert.equal(hn.st, "14:00");
+  assert.equal(hn.en, "15:30");
+  const week = (await call("tlt_schedule", { text: "周会" })).data.entries[0];
+  assert.equal(week.note, "结论：先做 A");
+  assert.deepEqual(week.owners, ["甲"]);
 });
 
 await t("停掉之后端口就断了", async () => {

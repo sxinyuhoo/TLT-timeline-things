@@ -2,9 +2,9 @@
 
 **中文** | [English](README.md)
 
-**A timeline-first workbench for Obsidian**: task management + schedule + timeline + project milestones, with calendar, team workload and quick notes, plus a standalone message center (publish / subscribe). Everything is stored as plain Markdown in your vault — uninstall the plugin and your data is still there. English: [README.md](README.md).
+**A timeline-first workbench for Obsidian**: task management + schedule + timeline + project milestones, with calendar, team workload and quick notes. Everything is stored as plain Markdown in your vault — uninstall the plugin and your data is still there. English: [README.md](README.md).
 
-以**时间线**为中心的任务与消息工作台：日历、任务、里程碑、人员饱和度、随手记，外加一个可以单独使用的消息中心。所有内容都是你库里的普通 Markdown —— 删掉插件，数据还在。
+以**时间线**为中心的任务与日程工作台：日历、任务、里程碑、人员饱和度、随手记。所有内容都是你库里的普通 Markdown —— 删掉插件，数据还在。
 
 ## 这些词你可能在找（关键词对照）
 
@@ -21,17 +21,16 @@
 | 工时 / 工作量 / 产能 / Workload | 任务可写人天估算；人员页算每人饱和度（本期未完成人天 ÷ 产能） |
 | 待办清单 / Checklist / Sub-task | 任务下面挂缩进子项（只有内容和完成态），**带子项的任务行尾有一个小圆环显示完成比例**，点一下就地展开、勾/改/删/加 |
 | 进度 / 时间线 / Progress / Timeline | 任务自己记着创建与完成时间（`[created::]` / `[done::]`，默认不显示）；项目、里程碑、任务的起止都追加进 `TLT/events/` 的事件流，给将来的时间线图谱用 |
-| 概览面板 / Dashboard / 看板 | **Obsidian 右侧栏**一个 TLT 概览：项目数、逾期、本月到期、未指派、未排期、完成度、人员饱和度；点任一数字跳到工作台对应位置，跟着当前选中的项目过滤 |
+| 概览 / Dashboard / 看板 | 在**日历·月视图**（右上切「日程 / 概览」）：项目数、逾期、本月到期、未指派、未排期、完成度、人员饱和度；点任一数字跳到工作台对应位置，跟着当前选中的项目过滤 |
 | 置顶 / Pin / 常用项目 | 项目卡 `⋯` →「置顶项目」：置顶的排在侧栏最前面，星图里也排在第一个扇区（存在项目文件的 `pin: true`） |
 | 项目描述 / Project description / 简介 | **点项目卡**就打开「项目信息」：概况（几个里程碑 / 几条任务 / 完成度）＋改项目名（连文件、标题和日志里的引用一起改）＋写一段描述（存项目文件的 frontmatter `desc`；有描述时卡片上直接显示一行，选中项目后里程碑视图顶部也会显示） |
 | 排序 / Sort / 按时间排 | 项目、里程碑、任务都能换口径：**按名称 / 创建时间 / 截止时间**，再点同一个换方向（正序↑ / 反向↓）；口径跟着库记住 |
 | 周报 / 复盘 / 日志 / Daily note | 每天的记录按 `## 日期` 攒进 `TLT/logs/YYYY-MM.md`，写周报直接抄 |
-| 消息 / 通知 / Inbox / 订阅 | 独立的消息中心：消息源、时间线（卡片/轴/分带/热力）、发布与订阅 |
 | **AI / Agent / MCP** / 让 AI 查任务 / Claude Code / Cursor | 内置**只读 MCP 服务**：把任务按项目、里程碑、日期、人员开放给外面的 agent 查（设置里开关，仅桌面端）——见「AI 与自动化」 |
 
 > 和 `obsidian-tasks`、`dataview`、`kanban`、`calendar` 这类插件**不冲突**：TLT 读的是普通 `- [ ]` 行，不要求也不写 `#task` 标签，可以同一个库里共存。
 
-![日历视图：左边项目进度、中间日程与节奏星图、右边消息](docs/screenshots/01-calendar-day.png)
+![日历视图：左边项目进度、中间日程与节奏星图、右边这天要做的](docs/screenshots/01-calendar-day.png)
 
 ## 截图
 
@@ -41,75 +40,36 @@
 | ![里程碑视图](docs/screenshots/03-milestones.png) | **里程碑**：项目里每个 `##` 小节一张卡，展开能直接勾任务 |
 | ![随手记](docs/screenshots/04-notes.png) | **随手记**：一行一条，标签筛选与标签库 |
 | ![人员](docs/screenshots/05-team.png) | **人员**：档案 + 饱和度（本期未完成占比 ÷ 产能） |
-| ![消息中心：卡片](docs/screenshots/06-messages-card.png) | **消息中心**：左源、中时间线、右管理 |
-| ![可缩放时间轴](docs/screenshots/07-messages-axis.png) | 形态之一：**可缩放时间轴**（滚轮缩放、拖动平移） |
-| ![按源分带](docs/screenshots/08-messages-bands.png) | 形态之一：**按源分带**（一个源一条泳道） |
-| ![月度热力](docs/screenshots/09-messages-heat.png) | 形态之一：**月度热力**（颜色深浅 = 当天条数） |
-| ![概览面板](docs/screenshots/12-panel.png) | **概览面板**（Obsidian 右侧栏）：项目 / 逾期 / 本月到期 / 未指派 / 未排期 的数字 + 完成度 + 紧急 / 饱和人员 / 空闲人员，点数字跳到工作台对应位置 |
+| ![概览](docs/screenshots/12-panel.png) | **概览**（日历·月视图，右上切「概览」）：项目 / 逾期 / 本月到期 / 未指派 / 未排期 的数字 + 完成度 + 紧急 / 饱和人员 / 空闲人员，点数字跳到工作台对应位置 |
 | ![日记块](docs/screenshots/13-daily.png) | **日记块 `tlt-daily`**：把当天的任务渲染进日记正文，勾选写回项目文件 |
-| ![设置页·深色](docs/screenshots/10-settings-dark.png) | **设置页**：通用项在最上，目录 / 日历 / 口径 / 消息服务 / MCP 服务 / 维护分节，每项都写清默认值与影响 |
+| ![设置页·深色](docs/screenshots/10-settings-dark.png) | **设置页**：通用项在最上，目录 / 日历 / 口径 / MCP 服务 / 维护分节，每项都写清默认值与影响 |
 
 ## 安装
 
 - **BRAT**（测试版）：装 [BRAT](https://github.com/TfTHacker/obsidian42-brat) → *Add beta plugin* → `sxinyuhoo/TLT-timeline-things`
 - **手动**：把 `main.js`、`manifest.json`、`styles.css` 放进 `<vault>/.obsidian/plugins/tlt-timeline-things/`，再到 设置 → 第三方插件 启用
 
-首次启用会按需建目录。想先看效果：**设置 → TLT → 维护 → 生成示例数据**，会写一份虚构样例（人名、项目、消息都是编的），已存在的文件不覆盖。
+首次启用会按需建目录。想先看效果：**设置 → TLT → 维护 → 生成示例数据**，会写一份虚构样例（人名和项目都是编的），已存在的文件不覆盖。
 
 需要 Obsidian **1.8.7+**（桌面端与移动端都可）。界面语言可在设置里选：跟随 Obsidian／中文／English，漏译的条目会回落成中文。
 
 ## 它和别的任务插件不一样的地方
 
 1. **以时间线为主轴**，不是以项目树为主轴。打开就是「今天」：几点做了什么、这天还要做什么、临时插进来什么。项目和里程碑是背后的组织方式，不是入口。
-2. **不另存数据**。任务写回原笔记那一行（`🛫 📅 [wl::] [owner::] [tags::] [st::] [en::]`）——把任务排到某天则是在 `TLT/logs/` 里记一行日程事件，任务行不动，人员写 frontmatter，消息源就是一串列表项。插件卸载了，文件照样能读、能搜、能双链。
-3. **消息中心可以独立使用**。它是单独的页面，只订阅消息、不碰任务，给不用任务管理的同事看通知也成立。
-4. **数据能被 AI 直接读**。内置一个可关的**只读 MCP 服务**（默认关、仅本机、带令牌）：Claude Code / Codex / Hermes 这类 agent 能按项目、里程碑、日期、人员查你的任务——**写操作永远由你在界面上做**。
+2. **不另存数据**。任务写回原笔记那一行（`🛫 📅 [wl::] [owner::] [tags::] [st::] [en::]`）——把任务排到某天则是在 `TLT/logs/` 里记一行日程事件，任务行不动，人员写 frontmatter。插件卸载了，文件照样能读、能搜、能双链。
+3. **数据能被 AI 直接读**。内置一个可关的**只读 MCP 服务**（默认关、仅本机、带令牌）：Claude Code / Codex / Hermes 这类 agent 能按项目、里程碑、日期、人员查你的任务——**写操作永远由你在界面上做**。
 
-## 六个页签
+## 七个页签
 
 | 页签 | 干什么 |
 | --- | --- |
-| **日历** | 当天时间轴（记录 + 计划块）、这天要做的、节奏星图（半径=时间，扇区=项目，滚轮缩放） |
+| **日历** | 当天时间轴（记录 + 计划块）、这天要做的、节奏星图（半径=时间，扇区=项目，滚轮缩放）；**月视图右上可切「日程 / 概览」**（概览＝读数 / 完成度 / 紧急与人员）；年视图里有热力图 + **年度盘点** |
 | **任务** | 四组（逾期 / 要做 / 已完成 / 待排期）+ 标签筛选，点一条改截止、占比、优先级、负责人 |
+| **目标** | 一张卡一个方向（关键词大字 + 一行内容）。**目标只是提醒**：不知道自己该往哪使劲的时候回来看一眼，不挂任务、不算进度 |
 | **里程碑** | 一张卡一个里程碑，展开是任务行，能直接勾完成 |
 | **人员** | 档案（岗位 / 产能 / 在岗天数 / 技能）+ 饱和度 + 未来四周负载 |
 | **随手记** | 一行一条，`#标签` 打标；标签库可增删改，筛选支持多选 |
 | **随手画** | 预留位（草稿 / 白板 / 截图批注） |
-
-右侧常驻消息栏，点「⤢ 消息中心」打开独立页。
-
-## 消息中心
-
-左栏选源，中间看消息，右栏管源。
-
-| 源 | 从哪来 | 右栏能做什么 |
-| --- | --- | --- |
-| **个人** | 自己的草稿 | 新建消息、**发布消息源**（变成别人能订阅的源） |
-| **我发布的** | 发布出来的源 | 手动推送、**取消发布**（内容并回个人） |
-| **我订阅的** | 别人发布的源 | **取消订阅**（本地文件进回收站） |
-
-七种展现形态：**卡片 / 河流 / 紧凑 / 按源分带 / 可缩放时间轴 / 月度热力 / 人物脉络**。
-
-消息一行文字 + 可选行内字段，5W 都能填：
-
-```
-- 2026-10-22 周报模板定稿 [place:: 三楼] [who:: [[示例同事]], [[张三]]] [why:: 下周对口径] [tags:: 周报]
-  > 把模板发群里
-```
-
-### 发布与订阅
-
-插件不强制任何服务。三种共享方式：
-
-1. 同一个库走 iCloud / 坚果云同步（最省事）
-2. 共享库（网盘 / Git）
-3. 跑一个消息服务（跨机器、可给部门用）：`services-py/tlt_service.py`，单进程、单文件、零依赖
-
-```bash
-python3 services-py/tlt_service.py --port 8787 --data ./data --seed
-```
-
-发布端与订阅端同进程同端口，插件设置里两个地址都填 `http://服务器:8787`。支持本项目 JSON、**RSS 2.0**、**Atom**。
 
 ## 数据放在哪
 
@@ -117,9 +77,9 @@ python3 services-py/tlt_service.py --port 8787 --data ./data --seed
 | --- | --- |
 | `TLT/tasks/<项目>.md` | 任务：一个项目一个文件，`##` 是里程碑，一行一条任务 |
 | `TLT/crew/<姓名>.md` | 人员：frontmatter 存 `role / capacity / days / skills` |
-| `TLT/feeds/<源名>.md` | 消息源：一行一条消息 |
 | `TLT/logs/<YYYY-MM>.md` | 记录：`## 日期` 分节，时间块 + 正文 |
 | `TLT/ideas.md` | 随手记：一行一条 |
+| `TLT/goals.md` | 目标：一行一个方向——`- infra 把地基打牢`（首个词＝关键词，后面是内容） |
 | `TLT/tags.md` | 标签库：一行一个 |
 
 字段级格式见 [docs/data-format.md](docs/data-format.md)。
@@ -137,7 +97,6 @@ python3 services-py/tlt_service.py --port 8787 --data ./data --seed
 | 快捷命令… | 一个总入口，列出下面这些，直接选 |
 | 登记任务 | 一句话记一条任务，顺手选项目 / 里程碑 / 时间 / 优先级 / 负责人 |
 | 随手记 | 一句想法进想法池（`TLT/ideas.md`），可带 `#标签` |
-| 新建消息 | 写一条消息到个人源 / 我发布的源 |
 | 新建项目 | 建一个项目文件（`##` 就是里程碑） |
 | 新建里程碑 | 给已有项目加一个 `##` 小节 |
 | 归档项目 | 项目结束了：整个项目文件移进 `TLT/archive/`，不再出现在工作台 |
@@ -150,10 +109,8 @@ python3 services-py/tlt_service.py --port 8787 --data ./data --seed
 | 命令 | 作用 |
 | --- | --- |
 | 打开工作台 | 主界面 |
-| 打开消息中心（独立页） | 只用消息时开这个 |
 | 切换明暗 | 在深色 / 浅色之间切 |
 | （设置 → 维护）生成示例数据 | 在 `TLT/` 下写一份虚构样例（已存在的不覆盖） |
-| 推送到发布服务 / 从拉取服务同步 | 手动同步消息 |
 
 ## 日记里嵌任务（`tlt-daily` 块）
 
@@ -182,9 +139,9 @@ scope: all      # all | work | personal
 
 配套脚本：`tools/migrate-diary-queries.py`（把日记里旧的 ```tasks 查询批量换成 `tlt-daily`）。
 
-## 概览面板（右侧栏）
+## 概览（日历 · 月视图 → 概览）
 
-命令面板 →「打开/关闭 TLT 概览面板（右侧栏）」，或工作台顶部的 `▤`。TLT 不是文件视图，Obsidian 原本那块位置（大纲/双链）对它是空的，这个面板就是填那个位置的读数：
+打开「日历 → 月」，右上角切到「概览」（默认是「日程」的月历网格）。原先挂在 Obsidian 右侧栏的那份视图已撤掉，内容统一放在这里；点了侧栏某个项目时，概览跟着只看那个项目：
 
 - 项目数 + 四张数字卡：**逾期 / 本月到期 / 未指派 / 未排期**（点任一卡跳到工作台对应页签）
 - **完成度**：一条进度条 + 「已完成 x / 共 y 条」
@@ -225,17 +182,10 @@ scope: all      # all | work | personal
 | 想干什么 | 怎么做 |
 | --- | --- |
 | **置顶** | 项目卡 `⋯` →「置顶项目」：置顶的排在侧栏最前面，星图里也排第一个扇区（存在项目文件 `pin: true`） |
-| **看 / 改项目名与描述** | 点项目名边上的 `✎`：弹窗里能改名（连文件、标题和日志里的引用一起改）与写描述（存 frontmatter 的 `desc`，有描述时卡片上直接显示一行） |
-| **筛选** | 点卡片整体：日历 / 任务 / 里程碑一起按这个项目筛，面包屑可清除 |
+| **看 / 改项目名、描述与简称** | 点项目名边上的 `✎`：弹窗里能改名（连文件、标题和日志里的引用一起改）、写描述（存 frontmatter 的 `desc`）与写**简称**（存 `aka`，就是侧栏头像上那个关键词；留空按名字自动取） |
+| **侧栏怎么认项目** | 每个项目一行：**色块头像 + 关键词**（像群头像，先认头像；2–6 个字都放得下，超长截断并把全称挂在悬停提示里）、名字、进度百分比与头像外圈那道进度环，有逾期时一个红点。**点中某个项目**，这一行会展开：完整名称（加大加粗）＋项目描述——名字再长也不用去猜 |
+| **筛选** | 点卡片整体：在**任务 / 里程碑视图里就地筛选**；在其它视图（日历、人员、随手记、目标…）则自动切到里程碑视图再筛选。面包屑可清除 |
 | **排序** | 工具条右侧（侧栏是 `⇅`）：按名称 / 创建时间 / 截止时间，再点同一个换方向 |
-
-## 消息源：发布、订阅与清理
-
-- **发布**：个人源右栏「发布消息源…」→ 得到一个订阅地址（`http://服务器/feed?id=…`），发给别人即可
-- **订阅**：别人把地址发过来，粘贴进订阅框即可。**只拉你订的那一个源**——服务端那张订阅表是所有人共用的，插件以你自己的订阅清单为准，拉回来的内容还会再筛一遍
-- **别名**：订阅来的源只能起别名（只改你看到的叫法），发布者给的名字不动，详情里会写「原名：…」
-- **清理**：个人源可以「删除消息源」（连同里面的消息进回收站）；**发布过的要先「取消发布」**（取消发布会同时删掉服务端那条，订阅方已拉走的内容留在他们本地）；订阅来的走「取消订阅」
-- **新建源**：消息中心左栏「个人」分组标题上的 `＋`
 
 ## 工作台里的归档入口
 
@@ -256,7 +206,7 @@ scope: all      # all | work | personal
 
 设置 → 外观/通用里的「界面语言」：自动（跟随 Obsidian）/ 中文 / English。
 
-- 切完**立即生效**：设置页、工作台、消息中心、所有弹窗、命令面板里的命令名一起换，不用重启。
+- 切完**立即生效**：设置页、工作台、所有弹窗、命令面板里的命令名一起换，不用重启。
 - 数据不动：任务标题、项目名、`工作/个人` 这类标签仍按原文写回文件，只有界面文案跟着语言走。
 
 ## AI 与自动化
@@ -300,17 +250,13 @@ claude mcp add --transport http tlt http://127.0.0.1:27888/mcp --header "Authori
 
 ## 隐私与网络
 
-- 只在**你自己配置了消息服务**时才发请求，地址由你填；不配置就完全离线。
-- 没有遥测、没有统计、不上传内容。
-- 服务地址与发布 ID 存在插件自己的 `data.json` 里。
+- 完全离线：插件不向外发任何请求，没有遥测、没有统计、不上传内容。
 - MCP 服务默认关闭；开了也只绑本机回环（或你选的局域网），每次连接都要带令牌。
 
 ## 已知边界
 
 - 时间轴不支持拖拽改时间（点击块改时间）。
 - 重复任务（`🔁`）不解析。
-- 「已读」只在本次会话内，不写回文件。
-- 消息的「推送」是整源覆盖，不做增量 diff。
 
 ## 开发
 
@@ -318,7 +264,7 @@ claude mcp add --transport http tlt http://127.0.0.1:27888/mcp --header "Authori
 npm install
 npm run build      # 产出 main.js
 npm test           # 数据层 + 渲染冒烟
-npm run test:all   # 含源生命周期、RSS、Python 服务、Hub 端到端
+npm run test:all   # 含 MCP 协议与端到端
 npm run preview    # 导出各视图静态 HTML，用于看样式
 ```
 
@@ -331,9 +277,9 @@ npm run preview    # 导出各视图静态 HTML，用于看样式
 
 ## 关键词
 
-任务管理 · 任务清单 · 待办 · 时间线 · 时间轴 · 日程 · 日程安排 · 日历 · 项目 · 项目管理 · 里程碑 · 甘特 · 看板 · 工时 · 工作量 · 饱和度 · 人员排期 · 随手记 · 想法池 · 每日记录 · 周报 · 消息中心 · 通知 · 订阅 · 发布 · 纯 Markdown · 本地优先 · MCP · AI · 智能体 · Claude Code · Cursor
+任务管理 · 任务清单 · 待办 · 时间线 · 时间轴 · 日程 · 日程安排 · 日历 · 项目 · 项目管理 · 里程碑 · 甘特 · 看板 · 工时 · 工作量 · 饱和度 · 人员排期 · 随手记 · 想法池 · 每日记录 · 周报 · 纯 Markdown · 本地优先 · MCP · AI · 智能体 · Claude Code · Cursor
 
-tasks · todo · to-do · task manager · task list · checklist · timeline · time line · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · inbox · messages · notifications · feeds · rss · plain markdown · local-first · offline
+tasks · todo · to-do · task manager · task list · checklist · timeline · time line · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · plain markdown · local-first · offline
 
 ## 许可
 

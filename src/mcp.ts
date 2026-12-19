@@ -14,7 +14,7 @@
  */
 
 import type { Task } from "./data";
-import { addDays, taskState, todayISO } from "./data";
+import { addDays, hhmmToMin, taskState, todayISO } from "./data";
 import type TLTPlugin from "./main";
 import { t as T } from "./i18n";
 
@@ -286,7 +286,7 @@ function makeTools(plugin: TLTPlugin): ToolDef[] {
     },
     {
       name: "tlt_task",
-      description: "单条任务详情：按 id（file#行号）或标题（可再加 project 定位）查。返回全部字段 + 备注（按天条目）+ 子项清单 + 它的日程记录（哪天排过、几点到几点）。",
+      description: "单条任务详情：按 id（file#行号）或标题（可再加 project 定位）查。返回全部字段 + 任务的**备注原文**（含按天条目）+ 子项清单 + 它的**日程记录**（哪天排过、几点到几点，记录下面写的正文也一并带出）。",
       schema: {
         type: "object", additionalProperties: false,
         properties: {
@@ -306,7 +306,7 @@ function makeTools(plugin: TLTPlugin): ToolDef[] {
         let pool = s.logs.filter((l) => l.taskFile === t.file && l.title === t.title);
         if (!pool.length) pool = s.logs.filter((l) => l.taskFile === t.file && l.title.includes(t.title));   // 改过名的老日程按包含兜一下
         const events = pool
-          .map((l) => ({ date: l.due, st: l.st || "", en: l.en || "" }))
+          .map((l) => ({ date: l.due, st: l.st || "", en: l.en || "", ...(l.note ? { note: l.note } : {}) }))
           .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
         return {
           found: true,
@@ -315,6 +315,67 @@ function makeTools(plugin: TLTPlugin): ToolDef[] {
           steps: t.steps.map((x) => ({ text: x.text, done: x.done })),
           events,
         };
+      },
+    },
+    {
+      name: "tlt_schedule",
+      description:
+        "查**日程记录**（写在 TLT/logs 月文件里的那些行）：日期区间 / 项目 / 人员 / 关键词；返回时间、标题、**记录正文**、产出物、" +
+        "以及它挂着哪条任务——**没挂任务的记录照样能查到**。回答「这周做了什么」「那天记了啥」「哪些记录还没归到任务」用这个。" +
+        "项目筛选会把「挂到某条任务」的记录按其所属项目归档。日期都是 YYYY-MM-DD，按日期+时间升序。",
+      schema: {
+        type: "object", additionalProperties: false,
+        properties: {
+          dateFrom: { type: "string", description: "记录日期 ≥（YYYY-MM-DD）" },
+          dateTo: { type: "string", description: "记录日期 ≤（YYYY-MM-DD）" },
+          onDate: { type: "string", description: "只看某一天的记录（YYYY-MM-DD）" },
+          project: { type: "string", description: "项目名（子串匹配；记录自己没写项目时，按它挂的任务归属）" },
+          owner: { type: "string", description: "参与人姓名（子串匹配）" },
+          text: { type: "string", description: "标题关键词（子串匹配）" },
+          linked: { type: "boolean", description: "只看挂了任务的（true）或只看没挂任务的（false）；不填＝都看" },
+          limit: { type: "number", description: "最多返回几条（默认 100，上限 500）" },
+        },
+      },
+      run: (args) => {
+        const s = store();
+        const from = str(args.dateFrom), to = str(args.dateTo), on = str(args.onDate);
+        const qProject = str(args.project), qOwner = str(args.owner), qText = str(args.text);
+        const linked = typeof args.linked === "boolean" ? args.linked : undefined;
+        const limit = num(args.limit, 100, 1, 500);
+        /** 记录自己写了 [proj::] 就用它；没写但挂着任务，就按那条任务的项目算（真库里多数记录都没写 proj） */
+        const projOf = (l: Task): string => {
+          if (l.project) return l.project;
+          if (!l.taskFile) return "";
+          const t = s.tasks.find((x) => x.kind === "task" && x.file === l.taskFile && x.title === l.title);
+          return t ? t.project : "";
+        };
+        const rows = s.logs
+          .filter((l) => !from || (l.due || "") >= from)
+          .filter((l) => !to || (l.due || "9999") <= to)
+          .filter((l) => !on || l.due === on)
+          .filter((l) => hit(projOf(l), qProject))
+          .filter((l) => !qOwner || l.owners.some((o) => hit(o, qOwner)))
+          .filter((l) => hit(qText ? l.title : "", qText))
+          .filter((l) => linked === undefined || !!l.taskFile === linked)
+          .sort((a, b) => (a.due || "").localeCompare(b.due || "") || (hhmmToMin(a.st) || 0) - (hhmmToMin(b.st) || 0))
+          .map((l) => {
+            const proj = projOf(l);
+            return {
+              id: l.id,
+              date: l.due,
+              ...(l.st ? { st: l.st } : {}),
+              ...(l.en ? { en: l.en } : {}),
+              title: l.title,
+              ...(proj ? { project: proj } : {}),
+              ...(l.owners.length ? { owners: l.owners } : {}),
+              ...(l.tags.length ? { tags: l.tags } : {}),
+              scope: l.scope,
+              ...(l.taskFile ? { taskFile: l.taskFile } : {}),
+              ...(l.note ? { note: l.note } : {}),
+              ...(l.files.length ? { files: l.files } : {}),
+            };
+          });
+        return { count: rows.length, ...(rows.length > limit ? { truncated: true, limit } : {}), entries: rows.slice(0, limit) };
       },
     },
     {
@@ -476,7 +537,7 @@ export class TLTMCPServer {
           protocolVersion: MCP_VERSIONS.includes(want) ? want : MCP_LATEST,
           capabilities: { tools: {} },
           serverInfo: { name: "tlt-timeline-things", version: this.plugin.manifest?.version || "" },
-          instructions: T("TLT 工作台（Obsidian 插件）的只读任务数据。用 tlt_tasks 按项目/里程碑/日期/人员筛任务，tlt_task 看单条详情。"),
+          instructions: T("TLT 工作台（Obsidian 插件）的只读任务数据。用 tlt_tasks 按项目/里程碑/日期/人员筛任务，tlt_task 看单条详情，tlt_schedule 查日程记录（含正文）。"),
         }));
         return;
       }

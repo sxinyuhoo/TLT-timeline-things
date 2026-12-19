@@ -4,8 +4,6 @@
  */
 import { WorkbenchView } from "../src/views/workbench";
 import * as modals from "../src/views/modals";
-import { MessagesView } from "../src/views/messages";
-import { OverviewPanelView } from "../src/views/panel";
 import { Store } from "../src/store";
 import { TFile } from "obsidian";
 
@@ -153,9 +151,9 @@ const host = document.getElementById("host")!;
 let cur: any = null;
 let wbRef: any = null;
 
-async function mount(kind: "workbench" | "messages" | "panel") {
+async function mount(kind: "workbench") {
   host.innerHTML = "";
-  const View: any = kind === "messages" ? MessagesView : kind === "panel" ? OverviewPanelView : WorkbenchView;
+  const View: any = WorkbenchView;
   const v = new View({ app, workspace: {} }, plugin as any);
   v.containerEl = document.createElement("div");
   v.contentEl = document.createElement("div");

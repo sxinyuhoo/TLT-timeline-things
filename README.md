@@ -1,6 +1,6 @@
 # TLT - Timeline + Tasks
 
-A **timeline-first** workbench for **task management, schedule and project milestones**: calendar, tasks, team workload, quick notes — plus a message center that works on its own.
+A **timeline-first** workbench for **task management, schedule and project milestones**: calendar, tasks, team workload, quick notes.
 
 [中文](README.zh.md) | **English**
 
@@ -21,17 +21,15 @@ People find this plugin by many names — **tasks, timeline, schedule, task mana
 | Workload / Capacity / Effort | Tasks carry person-day estimates; the team view computes each person's load (open person-days ÷ capacity) |
 | Checklist / Sub-task | A task can carry indented sub-tasks (content + done state only). **A small ring at the end of the task row shows the done ratio** — click it to expand in place and tick / rename / delete / add |
 | Progress / Timeline | Every task keeps its own created & done dates (`[created::]` / `[done::]`, hidden by default); project, milestone and task lifecycle events are appended to the stream in `TLT/events/` — the raw material for a timeline graph |
-| Overview panel / Dashboard | A TLT panel for **Obsidian's right sidebar**: project count, overdue, due this month, unassigned, unscheduled, completion, people load — click a number to jump to that place in the workbench; follows the currently selected project |
+| Overview / Dashboard | In **Calendar · Month** (switch to Overview at the top right): project count, overdue, due this month, unassigned, unscheduled, completion, people load — click a number to jump to that place in the workbench; follows the currently selected project |
 | Pin / Favourite projects | Project card `⋯` → “Pin project”: pinned projects float to the top of the sidebar and take the first sector in the star map (stored as `pin: true` in the project file) |
 | Project description | **Click a project card** to open “Project info”: a quick summary (milestones / tasks / done %), rename the project (file, heading and log references follow) and write a description — kept as `desc` in the project file's frontmatter, shown as a line on the card and above the milestone view |
 | Sort / Order by date | Projects, milestones and tasks all sort by **name / created / due** — pick the same one again to flip direction (↑ / ↓); the choice is remembered per vault |
 | Daily note / Log / Weekly review | Entries are filed under `## date` into `TLT/logs/YYYY-MM.md` — copy from it when writing your weekly report |
-| Messages / Notifications / Inbox / Feeds | A separate message center: feeds, timeline (cards / axis / lanes / heatmap), publish and subscribe |
 | **AI / Agent / MCP** / let AI read my tasks / Claude Code / Cursor | A built-in **read-only MCP server**: outside agents can query tasks by project, milestone, date and person (a switch in Settings; desktop only) — see “AI and automation” |
 
 > **It coexists** with `obsidian-tasks`, `dataview`, `kanban`, `calendar` and friends: TLT reads plain `- [ ]` lines and never requires or writes a `#task` tag.
 
-![Calendar view: project progress on the left, schedule and rhythm chart in the middle, messages on the right](docs/screenshots/01-calendar-day.png)
 
 ## Screenshots
 
@@ -41,71 +39,33 @@ People find this plugin by many names — **tasks, timeline, schedule, task mana
 | ![Milestones](docs/screenshots/03-milestones.png) | **Milestones**: one card per `##` section, expand to tick tasks |
 | ![Quick notes](docs/screenshots/04-notes.png) | **Quick notes**: one line per idea, tag filter and tag library |
 | ![Team](docs/screenshots/05-team.png) | **Team**: profiles plus load (unfinished share ÷ capacity) |
-| ![Message center: cards](docs/screenshots/06-messages-card.png) | **Message center**: sources, timeline, source management |
-| ![Zoomable timeline](docs/screenshots/07-messages-axis.png) | Layout: **zoomable timeline** (wheel to zoom, drag to pan) |
-| ![Source lanes](docs/screenshots/08-messages-bands.png) | Layout: **source lanes** (one lane per feed) |
-| ![Month heatmap](docs/screenshots/09-messages-heat.png) | Layout: **month heatmap** (darker = more messages that day) |
-| ![Settings](docs/screenshots/10-settings-dark.png) | **Settings**: general options on top, then folders / calendar / period / message service / MCP server / maintenance |
+| ![Overview](docs/screenshots/12-panel.png) | **Overview** (Calendar · Month, top-right toggle): project / overdue / due this month / unassigned / unscheduled numbers, completion, urgent / at-capacity / idle — click a number to jump there |
+| ![Settings](docs/screenshots/10-settings-dark.png) | **Settings**: general options on top, then folders / calendar / period / MCP server / maintenance |
 
 ## Install
 
 - **BRAT** (beta): install [BRAT](https://github.com/TfTHacker/obsidian42-brat) → *Add beta plugin* → `sxinyuhoo/TLT-timeline-things`
 - **Manual**: copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/tlt-timeline-things/`, then enable it in Settings → Community plugins
 
-Folders are created on demand. To see it populated first: **Settings → TLT → Maintenance → generate sample data** — it writes a fictional sample (names, projects and messages are made up) and never overwrites existing files.
+Folders are created on demand. To see it populated first: **Settings → TLT → Maintenance → generate sample data** — it writes a fictional sample (names and projects are made up) and never overwrites existing files.
 
 ## What makes it different
 
 1. **Timeline first, project tree second.** You open onto today: what happened hour by hour, what is still due, what got inserted. Projects and milestones organise things behind the scenes.
 2. **No side database.** Tasks are written back into the original note line (`🛫 📅 [wl::] [owner::] [tags::] [st::] [en::]`) — and scheduling a task onto a day writes a plain line into `TLT/logs/` instead of touching the task line, people live in frontmatter, a feed is just a list. Remove the plugin and the files still read, search and link.
-3. **The message center stands alone.** It is a separate view that only deals with messages, so colleagues who do not use the task side can still subscribe to notices.
-4. **Your data is readable by AI.** A built-in **read-only MCP server** (off by default, loopback, token-guarded) lets Claude Code / Codex / Hermes query tasks by project, milestone, date and person — every change still goes through you, in the UI.
+3. **Your data is readable by AI.** A built-in **read-only MCP server** (off by default, loopback, token-guarded) lets Claude Code / Codex / Hermes query tasks by project, milestone, date and person — every change still goes through you, in the UI.
 
-## Six tabs
+## Seven tabs
 
 | Tab | What it does |
 | --- | --- |
-| **日历 / Calendar** | Day timeline (records + planned blocks), what is due that day, rhythm chart (radius = time, sector = project, wheel to zoom) |
+| **日历 / Calendar** | Day timeline (records + planned blocks), what is due that day, rhythm chart (radius = time, sector = project, wheel to zoom); the **Month view switches between Schedule and Overview** at the top right (readings / completion / urgent & people); the Year view has the heat map plus a **year in review** |
 | **任务 / Tasks** | Four groups (overdue / to do / done / unscheduled) plus tag filter; click a row to change due date, share, priority, owners |
+| **目标 / Goals** | One card per direction (big keyword + one line of content). **Goals are reminders only** — glance here when you are not sure where to put your effort; nothing is attached to tasks, no progress is computed |
 | **里程碑 / Milestones** | One card per milestone, expandable into task rows you can tick |
 | **人员 / Team** | Profiles (role / capacity / working days / skills), load and next-four-week bars |
 | **随手记 / Notes** | One line per idea, `#tags`, editable tag library, multi-select filter |
 | **随手画 / Sketch** | Reserved tab (drafts, whiteboard, screenshot annotations) |
-
-A message rail is always on the right; “⤢ 消息中心” opens the standalone message center.
-
-## Message center
-
-Pick sources on the left, read in the middle, manage a source on the right.
-
-| Source | Where it comes from | Right panel |
-| --- | --- | --- |
-| **个人 / Personal** | Your own drafts | New message, **publish as a source** |
-| **我发布的 / Published by me** | Sources you published | Push now, **unpublish** (content folds back into Personal) |
-| **我订阅的 / Subscribed** | Sources written by others | **Unsubscribe** (local file goes to the trash) |
-
-Seven layouts: **cards / river / compact / source lanes / zoomable timeline / month heatmap / people graph**.
-
-A message is one line plus optional inline fields — the 5W fit in:
-
-```
-- 2026-10-22 Weekly report template finalised [place:: Room 3] [who:: [[Sun]], [[Xu]]] [why:: align next week] [tags:: weekly]
-  > Send the template to the group
-```
-
-### Publishing and subscribing
-
-No service is required. Three ways to share:
-
-1. Sync the same vault through iCloud / Dropbox / Syncthing (simplest)
-2. A shared vault (network drive or Git)
-3. Run the message service (cross-machine, good for a department): `services-py/tlt_service.py` — one file, one process, standard library only
-
-```bash
-python3 services-py/tlt_service.py --port 8787 --data ./data --seed
-```
-
-Publishing and subscribing live in the same process and port; put `http://server:8787` in both fields of the plugin settings. Feeds can be our JSON, **RSS 2.0** or **Atom**.
 
 ## Where data lives
 
@@ -113,9 +73,9 @@ Publishing and subscribing live in the same process and port; put `http://server
 | --- | --- |
 | `TLT/tasks/<project>.md` | Tasks: one file per project, `##` = milestone, one line per task |
 | `TLT/crew/<name>.md` | People: frontmatter with `role / capacity / days / skills` |
-| `TLT/feeds/<source>.md` | Message sources: one line per message |
 | `TLT/logs/<YYYY-MM>.md` | Records: `## date` sections with time blocks and bodies |
 | `TLT/ideas.md` | Quick notes: one line each |
+| `TLT/goals.md` | Goals: one line per direction — `- infra harden the foundations` (first word = keyword, the rest is content) |
 | `TLT/tags.md` | Tag library: one per line |
 
 Field-level syntax: [docs/data-format.md](docs/data-format.md).
@@ -133,7 +93,6 @@ Search `TLT` in the command palette (⌘P); bind your own hotkeys.
 | 快捷命令… (Quick commands…) | One launcher listing everything below |
 | 登记任务 (Log a task) | Jot a task down and pick project / milestone / dates / priority / owner |
 | 随手记 (Quick note) | One thought into the idea pool (`TLT/ideas.md`), `#tags` welcome |
-| 新建消息 (New message) | Write a message into your personal or published source |
 | 新建项目 (New project) | Create a project file (`##` sections are milestones) |
 | 新建里程碑 (New milestone) | Add a `##` section to an existing project |
 | 归档项目 (Archive a project) | Move the whole project file into `TLT/archive/`, off the workbench |
@@ -146,9 +105,7 @@ Every list filters as you type, ↑↓ to move, Enter to confirm, Esc to cancel.
 | Command | Effect |
 | --- | --- |
 | 打开工作台 | Open the workbench |
-| 打开消息中心（独立页） | Open the message center only |
 | 切换明暗 | Toggle dark / light |
-| 推送到发布服务 / 从拉取服务同步 | Manual message sync |
 
 ## Tasks inside your daily notes (`tlt-daily` block)
 
@@ -176,9 +133,9 @@ No Tasks or Dataview plugin needed — it reads TLT's own data.
 
 Helper: `tools/migrate-diary-queries.py` (batch-replace old ```tasks queries with `tlt-daily`).
 
-## Overview panel (right sidebar)
+## Overview (Calendar · Month → Overview)
 
-Command palette → “Open/close the TLT overview panel (right sidebar)”, or the `▤` button in the workbench header. TLT isn't a file view, so Obsidian's usual outline/backlinks spot is empty for it — this panel fills that space with readings:
+Switch the calendar to Month, then flip the top-right toggle to "Overview" (the default is Schedule, the month grid). The old Obsidian right-sidebar view is gone — everything lives here now. Pick a project in the sidebar and the overview follows it:
 
 - Project count + four number cards: **overdue / due this month / unassigned / unscheduled** (click any card to jump to that tab)
 - **Completion**: a bar plus “x of y done”
@@ -219,17 +176,10 @@ Older tasks have no such fields (recording started in 0.9.0). The plugin **never
 | What you want | How |
 | --- | --- |
 | **Pin** | Project card `⋯` → “Pin project”: pinned projects float to the top of the sidebar and take the first sector in the star map (`pin: true` in the project file) |
-| **See / edit name and description** | Click the `✎` next to the project name: rename it (file, heading and log references follow) and write a description (`desc` in frontmatter, shown as a line on the card) |
-| **Filter** | Click the card itself: calendar / tasks / milestones filter to that project; the breadcrumb clears it |
+| **See / edit name, description, short label** | Click the `✎` next to the project name: rename it (file, heading and log references follow), write a description (`desc` in frontmatter) and a **short label** (`aka` — the keyword shown on the sidebar avatar; leave empty to derive it) |
+| **How the sidebar reads at a glance** | One row per project: **colored avatar + keyword** (group-chat style — you recognize the avatar first; 2–6 characters fit, longer ones truncate with the full text in the tooltip), the name, the percentage, and a red dot only when something is overdue (the thin ring around the avatar mirrors the progress). **Click a project** and the row expands: the full name (bigger, bolder) plus the description — no more guessing |
+| **Filter** | Click the card itself: inside the **Tasks / Milestones tabs it filters in place**; from any other tab (calendar, team, notes, goals…) it jumps to the Milestones tab with the filter on. The breadcrumb clears it |
 | **Sort** | Right side of the toolbar (the sidebar uses `⇅`): name / created / due — pick the same one again to reverse |
-
-## Feeds: publishing, subscribing, cleaning up
-
-- **Publish**: personal feed → “Publish feed…” gives a subscription URL (`http://server/feed?id=…`) to hand out
-- **Subscribe**: paste the URL someone gives you. **Only the feed you subscribed to is pulled** — the server's subscription table is shared by everyone, so the plugin trusts its own list and filters the response again
-- **Alias**: a subscribed feed can only be aliased (your own label); the publisher's name stays, and the details show “original name: …”
-- **Cleanup**: a personal feed can be deleted (its messages go to the trash with it); **a published one must be unpublished first** (unpublishing also deletes it server-side; whatever subscribers already pulled stays in their vaults); subscribed feeds use “Unsubscribe”
-- **New feed**: the `＋` on the “Personal” group header in the message centre
 
 ## Archiving from the workbench
 
@@ -250,7 +200,7 @@ Archive and restore both ask first and spell out the move.
 
 Settings → “Interface language”: Auto (follow Obsidian) / 中文 / English.
 
-- Applies **immediately**: the settings tab, workbench, message center, every modal and the command-palette names all switch together — no reload.
+- Applies **immediately**: the settings tab, workbench, every modal and the command-palette names all switch together — no reload.
 - Your data stays as-is: task titles, project names and `工作/个人` tags are written back unchanged; only UI text follows the language.
 
 ## AI and automation
@@ -279,7 +229,7 @@ claude mcp add --transport http tlt http://127.0.0.1:27888/mcp --header "Authori
   "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
-Six tools for your agent:
+Seven tools for your agent:
 
 | Tool | What it does |
 | --- | --- |
@@ -287,16 +237,15 @@ Six tools for your agent:
 | `tlt_projects` | Project list (description, milestone count, open / overdue) |
 | `tlt_milestones` | Milestones (filter by project; state, task counts, earliest / latest due) |
 | `tlt_tasks` | **The main query**: `project` / `milestone` / `owner` / `scope` / `status` / `dueFrom` / `dueTo` (by **due date** 📅) / `scheduledFrom` / `scheduledTo` (by **scheduled date** `[plan::]`) / `onDate` (**what's on your plate that day**: scheduled or due then, overdue, or in progress) / `text` — open tasks only by default |
-| `tlt_task` | One task in full: notes, sub-items, scheduled events |
+| `tlt_task` | One task in full: **the note text** (per-day entries included), sub-items, its scheduled events (**descriptions included**) |
+| `tlt_schedule` | **Schedule entries** (the lines in `TLT/logs`): `dateFrom` / `dateTo` / `onDate` / `project` / `owner` / `text` / `linked`; returns times, title, **the entry's description**, outputs, and which task it hangs off — **entries with no task are included too** |
 | `tlt_people` | People and their load (tasks / person-days / overdue) |
 
 It only runs while Obsidian is open with the plugin enabled; loopback-bound, token- and origin-checked, **no write operations**; nothing leaves your vault — the agent sees what you see.
 
 ## Privacy and network
 
-- Requests only happen when **you** configure a message service; without one the plugin is fully offline.
-- No telemetry, no analytics, no content upload.
-- Service URLs and publish IDs live in the plugin's own `data.json`.
+- Fully offline: the plugin makes no outbound requests — no telemetry, no analytics, no uploads.
 - The MCP server is off by default; when on it binds loopback (or the LAN, if you choose) and every connection needs the token.
 
 ## Known limits
@@ -324,9 +273,9 @@ See [ROADMAP.md](ROADMAP.md). Next up: **calendar interoperability** (import fro
 
 ## Keywords
 
-tasks · todo · to-do · task manager · task list · checklist · timeline · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · inbox · messages · notifications · feeds · plain markdown · local-first · offline · MCP · AI · agent · Claude Code · Cursor
+tasks · todo · to-do · task manager · task list · checklist · timeline · schedule · scheduler · calendar · planner · project · project management · milestone · gantt · kanban · board · workload · capacity · effort · team · notes · plain markdown · local-first · offline · MCP · AI · agent · Claude Code · Cursor
 
-任务管理 · 待办 · 时间线 · 日程 · 日历 · 项目管理 · 里程碑 · 甘特 · 看板 · 工作量 · 人员排期 · 随手记 · 周报 · 消息中心 · 订阅
+任务管理 · 待办 · 时间线 · 日程 · 日历 · 项目管理 · 里程碑 · 甘特 · 看板 · 工作量 · 人员排期 · 随手记 · 周报
 
 ## License
 

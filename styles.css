@@ -201,8 +201,11 @@ body.tlt-light {
 /* ================= 主区 ================= */
 .tlt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--tlt-bg); }
 .tlt-top {
-  height: 48px; flex: none; display: flex; align-items: center; gap: 8px;
-  padding: 0 16px; border-bottom: 1px solid var(--tlt-line); background: var(--tlt-bg2);
+  height: 50px; flex: none; display: flex; align-items: center; gap: 8px;
+  margin: 10px 14px 0; padding: 0 12px;
+  border: 1px solid var(--tlt-line); border-radius: 14px;
+  background: color-mix(in srgb, var(--tlt-bg2) 92%, transparent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .16);
 }
 .tlt-crumbs { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--tlt-ink3); min-width: 0; }
 .tlt-crumbs b { color: var(--tlt-ink); font-size: 12.5px; font-weight: 600; }
@@ -229,14 +232,18 @@ body.tlt-light {
 .tlt-btn.on { background: rgba(91, 108, 255, .16); border-color: rgba(91, 108, 255, .45); color: var(--tlt-acc-ink); }
 
 .tlt-tabs {
-  display: flex; gap: 2px; padding: 0 16px; border-bottom: 1px solid var(--tlt-line);
-  background: var(--tlt-bg);
+  display: flex; gap: 3px; margin: 8px 14px 2px; padding: 4px;
+  border: 1px solid var(--tlt-line); border-radius: 13px;
+  background: color-mix(in srgb, var(--tlt-bg2) 80%, transparent);
+  align-self: flex-start; flex-wrap: wrap;            /* 胶囊只包住页签，不拉满整行 */
+  max-width: 100%;
 }
 .tlt-tab {
-  border: 0; background: transparent; color: var(--tlt-ink3); font-size: 11.5px;
-  padding: 9px 10px 8px; cursor: pointer; position: relative; font-family: inherit;
+  border: 1px solid transparent; background: transparent; color: var(--tlt-ink3); font-size: 11.5px;
+  padding: 6px 11px; border-radius: 9px; cursor: pointer; position: relative; font-family: inherit;
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
 }
-.tlt-tab:hover { color: var(--tlt-ink2); }
+.tlt-tab:hover { color: var(--tlt-ink2); background: color-mix(in srgb, var(--tlt-ink) 7%, transparent); }
 /* 「任务」页签上的数量角标（今天到期 + 逾期）。像消息提醒那样浮在右上角，不占位。
    注意别叫 .tlt-badge——那个名字是消息中心标题栏在用（蓝底计数） */
 .tlt-tabnum {
@@ -246,10 +253,11 @@ body.tlt-light {
   line-height: 13px; text-align: center; font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.tlt-tab.on { color: var(--tlt-ink); }
-.tlt-tab.on::after {
-  content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px;
-  background: var(--tlt-acc); border-radius: 2px 2px 0 0;
+/* 选中＝内嵌的小胶囊（参考 dilum 导航：外层容器 + 内层高亮块），不再用下划线 */
+.tlt-tab.on {
+  color: var(--tlt-acc-ink); border-color: color-mix(in srgb, var(--tlt-acc) 42%, transparent);
+  background: color-mix(in srgb, var(--tlt-acc) 14%, var(--tlt-surface2));
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .22);
 }
 .tlt-work { flex: 1; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
 .tlt-pane { padding-top: 10px; }
@@ -635,11 +643,10 @@ body.theme-light .tlt-root .tlt-blk.plan { background: color-mix(in srgb, var(--
 .tlt-hub .tlt-input { margin-top: 3px; font-size: 9px; padding: 4px 6px; }
 .tlt-hub .tlt-btn { font-size: 9px; padding: 3px 7px; }
 
-/* ---- 节奏：视图切换与星图 ---- */
+/* ---- 节奏：星图（画布=容器尺寸；图例挂在星图自己下面） ---- */
 .tlt-rhythm-seg { width: 108px; }
 .tlt-rhythm-seg .tlt-seg-b { font-size: 9px; padding: 2px 0; }
-.tlt-star-box { margin-top: 6px; }
-.tlt-star { display: block; width: 100%; height: auto; max-height: 268px; }
+.tlt-star { display: block; width: 100%; height: 100%; }   /* 画布高度由 --tlt-chart-h 定，宽屏不再被放大拉高 */
 .tlt-ring { fill: none; stroke: var(--tlt-line3); stroke-width: 1; }
 .tlt-spoke { stroke: var(--tlt-line4); stroke-width: 1; }
 .tlt-rlab { font-size: 7.5px; fill: var(--tlt-ink5); }
@@ -649,17 +656,19 @@ body.theme-light .tlt-root .tlt-blk.plan { background: color-mix(in srgb, var(--
 .tlt-node:hover { stroke: var(--tlt-ink); stroke-width: 1.4; }
 .tlt-plink { stroke: var(--tlt-acc); stroke-width: 1; fill: none; opacity: .18; }
 .tlt-ms-dia { fill: var(--tlt-bg2); stroke: var(--tlt-acc); stroke-width: 1.2; }
-.tlt-star-box { display: flex; align-items: flex-start; gap: 12px; }
-.tlt-star-wrap { flex: 1; min-width: 0; }
-.tlt-star-legend { flex: none; width: 116px; display: flex; flex-direction: column; gap: 5px; padding-top: 4px; }
-.tlt-lg { display: flex; align-items: center; gap: 6px; font-size: 8.5px; color: var(--tlt-ink4); line-height: 1.35; }
+.tlt-star-wrap { width: 100%; height: var(--tlt-chart-h, 228px); }
+.tlt-star-legend {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+  margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--tlt-line);
+  min-height: 24px; box-sizing: border-box;
+}
+.tlt-lg { display: flex; align-items: center; gap: 6px; font-size: 9px; color: var(--tlt-ink4); line-height: 1.35; }
 .tlt-lg i { flex: none; display: inline-block; }
+.tlt-lg-k { font-size: 9px; color: var(--tlt-ink5); letter-spacing: .06em; }
 .tlt-lg .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tlt-acc); opacity: .9; }
 .tlt-lg .dot.done { background: var(--tlt-ink4); opacity: .5; }
 .tlt-lg .dia { width: 7px; height: 7px; background: var(--tlt-bg2); border: 1.2px solid var(--tlt-acc); transform: rotate(45deg); }
 .tlt-lg .line { width: 12px; height: 0; border-top: 1px solid var(--tlt-acc); opacity: .5; }
-.tlt-lg .ring { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--tlt-line3); }
-.tlt-lg-sec { font-size: 8px; letter-spacing: .08em; color: var(--tlt-ink5); margin-top: 2px; }
 
 /* ---- 想法实时预览 ---- */
 .tlt-idea-prev { display: flex; gap: 5px; flex-wrap: wrap; padding: 6px 2px 10px; min-height: 22px; font-size: 9.5px; color: var(--tlt-ink5); }
@@ -801,10 +810,8 @@ body.theme-light .tlt-root .tlt-icard,
 body.tlt-light .tlt-root .tlt-icard { background: #fff; }
 
 /* ---- 节奏压缩 + 星图缩放 ---- */
-.tlt-rhythm { padding: 7px 10px 6px; }
+.tlt-rhythm { padding: 6px 10px 6px; }
 .tlt-mini { height: 24px; margin-top: 6px; }
-.tlt-star { max-height: 210px; }
-.tlt-star-legend { font-size: 7.5px; }
 .tlt-star-box { touch-action: none; }
 
 /* ---- 任务视图：标签筛选 ---- */
@@ -1377,7 +1384,7 @@ body.tlt-light .tlt-root .tlt-card:hover { box-shadow: 0 4px 14px rgba(28, 34, 5
 /* ---- 项目卡：悬停出现「…」，右键等价 ---- */
 .tlt-pmore {
   color: var(--tlt-ink4);
-  flex: none; width: 18px; height: 18px; padding: 0; margin-left: 2px;
+  flex: none; width: 16px; height: 16px; padding: 0;
   display: flex; align-items: center; justify-content: center;
   background: none; border: 0; border-radius: 5px; cursor: pointer;
   color: var(--tlt-ink5); font-size: 13px; line-height: 1;
@@ -1623,7 +1630,7 @@ body.tlt-light .tlt-root .tlt-card:hover { box-shadow: 0 4px 14px rgba(28, 34, 5
 
 /* 项目卡：名字边上的小笔（改名称/描述），点卡片本身仍是筛选 */
 .tlt-pedit {
-  flex: none; width: 17px; height: 17px; padding: 0; display: flex; align-items: center; justify-content: center;
+  flex: none; width: 16px; height: 16px; padding: 0; display: flex; align-items: center; justify-content: center;
   background: none; border: 0; border-radius: 5px; cursor: pointer;
   color: var(--tlt-ink5); font-size: 10px; line-height: 1; opacity: 0; transition: opacity .12s ease;
 }
@@ -2379,6 +2386,7 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
 .tlt-sbar.unscheduled { background: transparent; border-left: 2px dotted #8B7CF6; }
 .tlt-chipq > .tlt-sbar { height: 12px; margin-right: 5px; }
 .tlt-chip-late { color: var(--tlt-hot); }        /* 候选里逾期的那截字：和任务视图同一个红 */
+.tlt-chip-seg { color: var(--tlt-ink5); }        /* 候选里"已排 N 段"的淡标记：排过也留在列表里，再点就是再加一段 */
 .tlt-daily-row > .tlt-sbar { align-self: flex-start; margin: 3px 2px 0 0; height: 14px; }   /* 与日记块的勾选框同一条水平线 */
 
 /* 任务页分组：可折叠（默认折叠；展开状态按组名共享，随库记住） */
@@ -2397,3 +2405,297 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
 .tlt-log-title-ro { display: flex; align-items: center; gap: 8px; }
 .tlt-btn-mini { font-size: 9px; padding: 1px 6px; border-radius: 6px; opacity: .75; }
 .tlt-btn-mini:hover { opacity: 1; }
+
+/* ============================================================
+   视觉层级 v2 —— 方案 A（卡片语言）全局落地
+   主旨：主信息（任务名 / 里程碑名 / 视图标题）放大加权重；项目、负责人、
+   人天、计数这类「不常盯着看」的信息降级成淡色小字（点分隔，不再一墙胶囊）；
+   分组用卡片外框收拢，行与行之间用留白分开。用空间换观感，不靠密度堆信息。
+   ============================================================ */
+
+/* ---- 1. 分组 = 卡片（任务视图的分组头收进框里） ---- */
+.tlt-mgrp {
+  border: 1px solid var(--tlt-line); border-radius: 10px;
+  background: var(--tlt-surface); margin-bottom: 9px; overflow: hidden;
+}
+.tlt-mgh {
+  padding: 10px 12px; margin: 0; border-bottom: 1px solid var(--tlt-line2);
+  font-size: 12px; font-weight: 650; letter-spacing: .02em; color: var(--tlt-ink2);
+  background: color-mix(in srgb, var(--tlt-ink) 4%, transparent);   /* 浅色带：组头与行分开 */
+}
+.tlt-mgrp.shut .tlt-mgh { border-bottom-color: transparent; }
+.tlt-mgrp-b { padding: 4px 7px 7px; }
+.tlt-mgc, .tlt-mgnear { font-size: 10px; }
+
+/* ---- 2. 任务行（任务视图 / 里程碑展开共用）：主信息放大、辅助信息降级 ---- */
+.tlt-task { padding: 11px 8px; gap: 11px; }
+.tlt-task-t { gap: 8px; }
+.tlt-task-t { font-size: 13.5px; font-weight: 600; letter-spacing: -.005em; line-height: 1.4; }
+.tlt-task-m { margin-top: 5px; font-size: 10.5px; gap: 0; }
+.tlt-task-m > span { position: relative; padding-right: 8px; margin-right: 8px; }
+.tlt-task-m > span:not(:last-child)::after {
+  content: ""; position: absolute; right: 0; top: 50%; width: 1px; height: 11px;
+  transform: translateY(-50%); background: color-mix(in srgb, var(--tlt-ink) 26%, transparent);
+}
+.tlt-task-m .tlt-tag, .tlt-task-m .tlt-wl { border: 0; padding: 0; color: inherit; }
+.tlt-task-m .tlt-tag.own { color: var(--tlt-ink5); }
+.tlt-task.done .tlt-task-t { color: var(--tlt-ink5); }
+
+/* ---- 3. 主标题：视图头 / 里程碑名 / 人名 / 项目名 / 页签 ---- */
+.tlt-th-l1 .tlt-th-dim { font-size: 15px; font-weight: 650; letter-spacing: -.01em; color: var(--tlt-ink); }
+.tlt-th-l2 { font-size: 10.5px; padding-top: 2px; }
+.tlt-pane-h { font-size: 12px; padding: 10px 0 12px; }
+.tlt-pane-sub { font-size: 11px; color: var(--tlt-ink4); padding-bottom: 8px; }
+.tlt-tab { font-size: 12.5px; padding: 10px 11px 9px; }
+.tlt-ms-n { font-size: 13.5px; font-weight: 650; }
+.tlt-ms-h { padding: 12px 13px; gap: 10px; }
+.tlt-ms-b { padding: 2px 8px 9px; }
+.tlt-ms-p, .tlt-ms-c { font-size: 10.5px; }
+.tlt-ms-group { padding: 14px 2px 8px; font-size: 12px; font-weight: 650; color: var(--tlt-ink2); letter-spacing: .01em; }
+.tlt-sname { font-size: 13.5px; font-weight: 600; }
+.tlt-srole { font-size: 10.5px; margin-top: 2px; }
+.tlt-scard { padding: 14px 15px; }
+.tlt-pname { font-size: 13px; font-weight: 600; }
+.tlt-it { font-size: 13px; line-height: 1.6; }
+.tlt-icard { padding: 14px 15px; }
+.tlt-box-h { font-size: 11.5px; letter-spacing: .02em; color: var(--tlt-ink2); text-transform: none; font-weight: 650; }
+.tlt-hint2 { font-size: 10px; }
+.tlt-hint { font-size: 10px; }
+
+/* ---- 4. 日历右栏：候选 chip 与统计行给呼吸 ---- */
+.tlt-chipq { font-size: 11px; padding: 6px 9px; border-radius: 8px; }
+.tlt-chips { gap: 6px; }
+.tlt-sum { font-size: 11px; margin-bottom: 8px; }
+.tlt-sum-v { font-size: 9.5px; }
+.tlt-sep { margin: 10px 2px 4px; font-size: 10.5px; }
+.tlt-empty { font-size: 11px; }
+
+/* ---- 5. 手机档：层级保留、尺寸收敛 ---- */
+.tlt-root[data-tier="phone"] .tlt-task { padding: 9px 5px; gap: 8px; }
+.tlt-root[data-tier="phone"] .tlt-task-t { font-size: 12.5px; }
+.tlt-root[data-tier="phone"] .tlt-task-m { font-size: 10px; }
+.tlt-root[data-tier="phone"] .tlt-th-l1 .tlt-th-dim { font-size: 13.5px; }
+.tlt-root[data-tier="phone"] .tlt-ms-n,
+.tlt-root[data-tier="phone"] .tlt-sname,
+.tlt-root[data-tier="phone"] .tlt-pname { font-size: 12.5px; }
+.tlt-root[data-tier="phone"] .tlt-it { font-size: 12px; }
+.tlt-root[data-tier="phone"] .tlt-mgh { padding: 9px 10px; }
+.tlt-root[data-tier="phone"] .tlt-chipq { font-size: 10.5px; }
+
+/* ---- 6. 弹窗与浮层：可编辑主标题放大，字段标签留小但可读 ---- */
+.tlt-idea-title { font-size: 15px; font-weight: 600; }
+.tlt-field-label { font-size: 10px; }
+.tlt-csearch-n { font-size: 12.5px; }
+.tlt-csearch-m { font-size: 10px; }
+
+/* ---- 7. 概览面板：数字层级保持不变，标签与附注提一点点可读性 ---- */
+.tlt-pn-lab { font-size: 10.5px; }
+.tlt-pn-sub { font-size: 9.5px; }
+
+/* ---- 8. 节奏面板：星图 + 21 天负载条并排 ----
+   两张图用同一套三行骨架：标题行(.tlt-chart-h) / 图体(等高 --tlt-chart-h) / 页脚行(图例、刻度)
+   骨架一样高 → 左右逐行对齐；图例留在星图自己的页脚里，不再夹在两张图中间。 */
+.tlt-rhythm-b {
+  --tlt-chart-h: 228px;
+  display: grid;
+  grid-template-columns: minmax(0, 520px) minmax(240px, 1fr);
+  gap: 6px 20px;
+  align-items: start;
+  margin-top: 6px;
+  max-width: 980px;
+}
+.tlt-star-box, .tlt-load { display: flex; flex-direction: column; min-width: 0; }
+.tlt-load { border-left: 1px solid var(--tlt-line); padding-left: 20px; }      /* 两栏之间的竖线：各自的内容（含页脚图例/刻度）一眼归属 */
+.tlt-chart-h { display: flex; align-items: baseline; gap: 8px; height: 17px; margin-bottom: 4px; overflow: hidden; }
+.tlt-chart-t { flex: none; font-size: 11px; font-weight: 650; color: var(--tlt-ink2); }
+.tlt-chart-s { min-width: 0; font-size: 9.5px; color: var(--tlt-ink5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tlt-load-row { display: flex; align-items: flex-end; gap: 3px; height: var(--tlt-chart-h); }
+.tlt-load-c { flex: 1; height: 100%; display: flex; align-items: flex-end; cursor: pointer; }
+.tlt-load-c.week0 { margin-left: 6px; }                  /* 周一：按周分组留缝 */
+.tlt-load-b { width: 100%; border-radius: 3px 3px 0 0; background: var(--tlt-acc); }
+.tlt-load-b.lvl-z0 { background: color-mix(in srgb, var(--tlt-ink) 10%, transparent); }
+.tlt-load-b.lvl-z1 { background: color-mix(in srgb, var(--tlt-acc) 34%, transparent); }
+.tlt-load-b.lvl-z2 { background: color-mix(in srgb, var(--tlt-acc) 62%, transparent); }
+.tlt-load-b.lvl-z3 { background: var(--tlt-acc); }
+.tlt-load-c.wk .tlt-load-b { opacity: .5; }               /* 周末压暗一点 */
+.tlt-load-c.today .tlt-load-b { box-shadow: 0 0 0 1px color-mix(in srgb, var(--tlt-ink) 60%, transparent); }
+.tlt-load-c:hover .tlt-load-b { filter: brightness(1.35); }
+.tlt-load-ticks {
+  display: flex; gap: 3px;
+  margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--tlt-line);
+  min-height: 24px; box-sizing: border-box;
+}
+.tlt-load-k { flex: 1; text-align: center; font-size: 9px; color: var(--tlt-ink5); font-variant-numeric: tabular-nums; }
+.tlt-load-k.week0 { margin-left: 6px; }
+.tlt-load-k.today { color: var(--tlt-acc-ink); font-weight: 600; }
+.tlt-root[data-tier="narrow"] .tlt-rhythm-b,
+.tlt-root[data-tier="phone"] .tlt-rhythm-b { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.tlt-root[data-tier="narrow"] .tlt-rhythm-b { --tlt-chart-h: 200px; }
+.tlt-root[data-tier="narrow"] .tlt-load {
+  border-left: 0; padding-left: 0;
+  border-top: 1px solid var(--tlt-line); padding-top: 12px;
+}
+
+/* ---- 10. 任务详情弹窗：任务名是大标题，其余退次级 ---- */
+.tlt-modal .tlt-ttl {
+  font-size: 17px; font-weight: 600; letter-spacing: -.005em;
+  padding: 11px 13px; border-radius: 11px; margin-bottom: 16px;
+}
+.tlt-row { margin-bottom: 14px; }
+.tlt-row-l { width: 54px; }
+
+/* ---- 9. 左侧栏：项目卡给呼吸 + 层级（方案 A） ---- */
+.tlt-shead { font-size: 11px; color: var(--tlt-ink3); letter-spacing: .06em; padding: 6px 6px 8px; }
+.tlt-proj { padding: 11px 12px 12px; margin-bottom: 6px; border-radius: 10px; }
+.tlt-proj:hover { border-color: var(--tlt-line2); }
+.tlt-prow { gap: 8px; }
+.tlt-ppct { font-size: 11px; color: var(--tlt-ink3); }
+.tlt-pbar { margin-top: 9px; }
+.tlt-pmeta { font-size: 10px; margin-top: 6px; }
+
+/* ---- 11. 左侧项目列表：头像 + 关键词（少即是多；头像先认人，名字兜底） ---- */
+.tlt-prow { align-items: center; gap: 6px; }
+.tlt-proj { padding: 7px 9px; margin-bottom: 3px; border-radius: 10px; }
+.tlt-pav {
+  --tlt-sw: var(--tlt-acc);
+  --tlt-pct: 0%;
+  /* 高度固定、**宽度自适应**（行内按整列最长关键词统一给）：字号由脚本按"宽度单位"分档，
+     中文 4–6 字 / 英文两个词都放得下——不是让文字溢出框，也不是一刀切的大框 */
+  flex: none; position: relative; width: var(--tlt-avw, 30px); min-width: 30px; max-width: 66px; height: 30px;
+  border-radius: 9px; padding: 0 5px; box-sizing: border-box;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--tlt-sw) 15%, var(--tlt-bg2));
+  border: 1px solid color-mix(in srgb, var(--tlt-sw) 32%, transparent);
+}
+.tlt-pav-k { font-size: 10px; font-weight: 700; color: var(--tlt-sw); letter-spacing: .02em; white-space: nowrap; }
+/* 完成度＝头像外圈的细环（conic + mask 挖空芯部）；数字退到 tooltip */
+.tlt-pav::after {
+  content: ""; position: absolute; inset: -2px; border-radius: 11px; padding: 2px;
+  background: conic-gradient(var(--tlt-sw) var(--tlt-pct), color-mix(in srgb, var(--tlt-ink) 12%, transparent) 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.tlt-pav.arch { --tlt-sw: var(--tlt-ink4); --tlt-pct: 0%; opacity: .7; }
+.tlt-pav.arch .tlt-pav-k { font-size: 9px; }   /* 归档行小一号（这类静态样式走 CSS 类，别写行内） */
+.tlt-pname {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px; font-weight: 600; color: var(--tlt-ink2);
+}
+.tlt-proj.on .tlt-pname { color: var(--tlt-ink); }
+/* 重点标记：逾期条数（有才出现） */
+.tlt-plate {
+  flex: none; min-width: 15px; height: 15px; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, #E5534B 22%, transparent); color: #F0857E;
+  font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.tlt-pdesc { margin: 4px 2px 0 38px; }
+
+/* ---- 12. 页头（大标题 + 一句说明，dilum 的「页标题/描述」层级） ---- */
+.tlt-pageh { display: flex; align-items: flex-end; gap: 12px; padding: 12px 2px 14px; flex-wrap: wrap; }
+.tlt-pageh-t { font-size: 22px; font-weight: 650; letter-spacing: -.012em; margin: 0; color: var(--tlt-ink); }
+.tlt-pageh-s { flex: 1; min-width: 200px; margin: 0 0 2px; font-size: 11.5px; line-height: 1.6; color: var(--tlt-ink4); }
+
+/* ---- 13. 目标页：章节目录式卡片（编号 + 强调线 + 大标题 + 说明 + 按钮入口） ---- */
+.tlt-goal-add { align-self: center; margin-left: auto; }
+.tlt-goals { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.tlt-goal {
+  --tlt-sw: var(--tlt-acc);
+  border: 1px solid var(--tlt-line); border-radius: 14px; padding: 15px 17px 13px;
+  background: color-mix(in srgb, var(--tlt-surface) 50%, transparent);
+  display: flex; flex-direction: column;
+}
+.tlt-goal-meta { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--tlt-ink4); letter-spacing: .04em; }
+.tlt-goal-no { color: var(--tlt-ink3); font-variant-numeric: tabular-nums; }
+.tlt-goal-ml { width: 16px; height: 1px; background: var(--tlt-sw); display: inline-block; }
+.tlt-goal-k { font-size: 24px; font-weight: 700; letter-spacing: -.01em; margin-top: 9px; color: var(--tlt-ink); }
+.tlt-goal-d { margin: 7px 0 2px; font-size: 11px; line-height: 1.6; color: var(--tlt-ink4); }
+.tlt-goal-foot { display: flex; gap: 6px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--tlt-line); }
+.tlt-goal-hint { font-size: 12px; line-height: 1.7; color: var(--tlt-ink4); padding: 10px 2px; }
+
+/* ---- 14. 年度盘点：章节数字卡 + 按月条 + 目标推进 ---- */
+.tlt-review { margin-top: 16px; }
+.tlt-chaps { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+.tlt-chap {
+  border: 1px solid var(--tlt-line); border-radius: 13px; padding: 13px 15px 14px;
+  background: color-mix(in srgb, var(--tlt-surface) 46%, transparent);
+  overflow: hidden;
+}
+.tlt-chap-meta { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--tlt-ink4); letter-spacing: .04em; }
+.tlt-chap-no { color: var(--tlt-ink3); font-variant-numeric: tabular-nums; }
+.tlt-chap-ml { width: 16px; height: 1px; background: var(--tlt-acc); display: inline-block; }
+.tlt-chap-big {
+  font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; margin-top: 9px;
+  color: var(--tlt-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tlt-chap-d { margin: 7px 0 0; font-size: 10.5px; line-height: 1.55; color: var(--tlt-ink4);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tlt-rv-barsbox {
+  margin-top: 14px; border: 1px solid var(--tlt-line); border-radius: 13px; padding: 12px 15px 10px;
+  background: color-mix(in srgb, var(--tlt-surface) 46%, transparent);
+}
+.tlt-rv-h { font-size: 11px; color: var(--tlt-ink3); letter-spacing: .06em; margin-bottom: 9px; }
+.tlt-rv-bars { display: flex; align-items: flex-end; gap: 6px; height: 86px; }
+.tlt-rv-b { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.tlt-rv-b i { width: 100%; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--tlt-acc) 52%, transparent); }
+.tlt-rv-b.busy i { background: var(--tlt-acc); }
+.tlt-rv-l { font-size: 9.5px; color: var(--tlt-ink5); font-variant-numeric: tabular-nums; }
+
+/* ---- 15. 弹窗：大标题上方的小标（新建/改，和详情页同一套标题语言） ---- */
+.tlt-ttl-k { display: flex; align-items: center; gap: 8px; margin: 0 4px 7px; }
+.tlt-ttl-kick { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--tlt-ink4); }
+
+/* ---- 16. 月视图：日程 / 概览 两种看法（默认日程；概览铺开整幅，不再挤月历） ---- */
+.tlt-msegrow { display: flex; justify-content: flex-end; margin: 2px 0 8px; }
+.tlt-mseg { width: auto; }
+.tlt-mseg .tlt-seg-b { font-size: 10.5px; padding: 3px 12px; }
+.tlt-mov { max-width: 880px; }
+.tlt-mov-h { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 10px; border-bottom: 1px solid var(--tlt-line); margin-bottom: 12px; }
+.tlt-mov-h b { font-size: 13px; font-weight: 650; color: var(--tlt-ink); }
+.tlt-mov-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--tlt-ink4); }
+/* 概览在月视图里是「整幅」的，卡片按宽铺开（右栏那套窄布局的宽松版） */
+.tlt-mov .tlt-pn-body { overflow: visible; padding: 0; gap: 12px; }
+.tlt-mov .tlt-pn-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.tlt-mov .tlt-pn-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tlt-mov .tlt-pn-card { padding: 12px 14px; gap: 4px; }
+.tlt-mov .tlt-pn-card .tlt-pn-val { font-size: 26px; }
+.tlt-mov .tlt-pn-card .tlt-pn-lab { font-size: 11px; }
+.tlt-mov .tlt-pn-block { padding: 12px 14px; }
+.tlt-mov .tlt-pn-blockrow .tlt-pn-val { font-size: 22px; }
+.tlt-mov .tlt-pn-sub { font-size: 10.5px; }
+.tlt-root[data-tier="narrow"] .tlt-mov .tlt-pn-grid,
+.tlt-root[data-tier="phone"] .tlt-mov .tlt-pn-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* 侧栏项目行的进度数字（头像环里的进度落成看得见的数） */
+.tlt-ppct2 {
+  flex: none; width: 28px; text-align: right;
+  font-size: 10px; color: var(--tlt-ink4); font-variant-numeric: tabular-nums;
+}
+
+/* ---- 17. 侧栏项目行：选中＝完整名称（加大加粗）+ 描述 ---- */
+/* 第一行只放 头像 + 进度 + 按钮；完整名字换到第二行**独占整幅宽度**（跟着头像挤会一个字一行） */
+.tlt-proj.on .tlt-prow { flex-wrap: wrap; align-items: center; row-gap: 0; }
+.tlt-proj.on .tlt-pname {
+  order: 9; flex: 1 1 100%; min-width: 0;
+  margin-top: 5px;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  font-size: 13.5px; font-weight: 700; color: var(--tlt-ink); line-height: 1.4; overflow-wrap: break-word;
+}
+.tlt-pdesc {
+  margin: 4px 2px 1px 0;
+  font-size: 10.5px; color: var(--tlt-ink4); line-height: 1.6;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* ---- 18. 侧栏项目行：编辑/更多只在悬停时出现（平时把宽度让给名字） ---- */
+.tlt-prow { position: relative; }
+.tlt-pedit, .tlt-pmore { position: absolute; top: 50%; transform: translateY(-50%); }
+.tlt-pedit { right: 20px; }
+.tlt-pmore { right: 0; }
+.tlt-proj:not(:hover) .tlt-pedit,
+.tlt-proj:not(:hover) .tlt-pmore { display: none; }
+.tlt-proj:hover .tlt-ppct2 { opacity: 0; }          /* 悬停：数字让位给两个按钮（同一块地方） */
+/* 选中行名字换到了第二行：两个按钮钉在**第一行**右上（别浮到两行中间） */
+.tlt-proj.on .tlt-pedit, .tlt-proj.on .tlt-pmore { top: 15px; transform: none; }

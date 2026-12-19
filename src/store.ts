@@ -1,20 +1,15 @@
 import {
   App, TAbstractFile, TFile, normalizePath, requestUrl } from "obsidian";
 import {
-  Task, Staff, Feed, Idea, Msg, Period,
-  parseTaskLine, parseStaff, parseMsgLine, parseLogMonth, parseIdeaLine, upsertNoteEntry, setNoteGeneral,
-  newTaskLine, newMsgLine, newLogLine, toggleTaskLine, setTaskDue, setTaskField, stripFields,
-  todayISO, monthBounds, asText, msgKeyOf,
+  Task, Staff, Idea, Period, Goal,
+  parseTaskLine, parseStaff, parseLogMonth, parseIdeaLine, parseGoalLine, cleanGoalContent, upsertNoteEntry, setNoteGeneral,
+  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField, stripFields,
+  todayISO, monthBounds, asText,
 } from "./data";
 
-/** 消息服务的线上格式（发布端 / 订阅代理），字段都可缺 */
 interface WireItem {
   mid?: string; date?: string; title?: string; kind?: string; place?: string;
   who?: string[]; star?: boolean; state?: string; until?: string; ended?: string; body?: string;
-}
-interface WireFeed {
-  url?: string; ok?: boolean; error?: string; id?: string; title?: string; owner?: string; items?: WireItem[];
-  fetchedAt?: string;
 }
 interface PublishResult { ok?: boolean; count?: number; id?: string }
 
@@ -23,9 +18,10 @@ export interface TLTSettings {
   root: string;
   tasksFolder: string;
   teamFolder: string;
-  feedsFolder: string;
   logsFolder: string;
   ideasFile: string;
+  /** 目标文件（一行一个方向）：TLT/goals.md */
+  goalsFile: string;
   /** "这天要做的"按什么收：due＝只看截止日（默认）；span＝跨天任务在区间内每天都算 */
   dayTaskScope?: "due" | "span";
   /** 我是谁：crew 里的名字。填了之后日历清单可只显示我名下的任务 */
@@ -36,14 +32,8 @@ export interface TLTSettings {
   dayWho?: "me" | "all";
   /** 日历清单的归属过滤：all＝工作+个人（默认）；work；personal */
   dayScope?: "all" | "work" | "personal";
-  /** 最近一次用的发布服务地址（只在发布弹窗里填，设置界面不显示；用来预填和推送） */
-  lastHub?: string;
   tagsFile: string;
   defaultPeriod: Period;
-  mineFeed: string;
-  feedIds: Record<string, string>;   // 本地源 → 发布 ID
-  /** 发布者名：订阅别人时用来区分"这是谁的源"，默认取库名 */
-  publisherName?: string;
   /** 工作台两侧栏是否折叠（视图状态，跟着库走） */
   sideCollapsed?: boolean;
   /**
@@ -53,6 +43,8 @@ export interface TLTSettings {
   taskGroupsOpen?: string[];
   /** 「任务」页签右上角的数量角标（"今天到期 + 逾期"的未完成条数）。默认开。 */
   taskBadge?: boolean;
+  /** 目标文件是否已整理成「关键词 + 内容」的一行格式（一次性迁移的标记） */
+  goalsMerged?: boolean;
   /** MCP 服务（只读，仅桌面端）：给别的 agent 查任务用。默认关。 */
   mcpEnabled?: boolean;
   mcpPort?: number;
@@ -69,11 +61,6 @@ export interface TLTSettings {
   sortProjects?: SortCfg;
   sortMilestones?: SortCfg;
   sortTasks?: SortCfg;
-  /** 我订阅了哪些源的地址（拉取只认这一份；服务端那张订阅表是所有人共用的） */
-  subs?: string[];
-  /** 每库一个随机盐：让不同人发布的同名源也不会撞 ID */
-  publisherSalt?: string;
-  feedNames: Record<string, string>; // 本地源 → 上次用的发布名称
 }
 
 /** 项目 / 里程碑 / 任务各自的排序口径 */
@@ -92,16 +79,11 @@ export const DEFAULT_SETTINGS: TLTSettings = {
   root: "",
   tasksFolder: "TLT/tasks",
   teamFolder: "TLT/crew",
-  feedsFolder: "TLT/feeds",
   logsFolder: "TLT/logs",
   ideasFile: "TLT/ideas.md",
+  goalsFile: "TLT/goals.md",
   tagsFile: "TLT/tags.md",
   defaultPeriod: "m",
-  mineFeed: "我的工作动态",
-  feedIds: {},
-  feedNames: {},
-  publisherName: "",
-  publisherSalt: "",
   sideCollapsed: false,
   railCollapsed: false,
   taskGroupsOpen: [],
@@ -130,15 +112,16 @@ export function pathsFromRoot(root: string) {
   return {
     tasksFolder: join("tasks"),
     teamFolder: join("crew"),
-    feedsFolder: join("feeds"),
     logsFolder: join("logs"),
     ideasFile: join("ideas.md"),
+    goalsFile: join("goals.md"),
     tagsFile: join("tags.md"),
   };
 }
 
 /** 受根目录管辖的六个路径 */
-export const PATH_KEYS = ["tasksFolder", "teamFolder", "feedsFolder", "logsFolder", "ideasFile", "tagsFile"] as const;
+
+export const PATH_KEYS = ["tasksFolder", "teamFolder", "logsFolder", "ideasFile", "goalsFile", "tagsFile"] as const;
 export type PathSettingKey = (typeof PATH_KEYS)[number];
 
 export const PEOPLE_COLORS = ["#F0C24B", "#6C8CFF", "#27C1A3", "#B57BFF", "#F2994A", "#FF7A9C", "#5FD6B4", "#7C8BA1"];
@@ -152,8 +135,47 @@ function textDesc(text: string): string {
   return line[1].trim().replace(/^["']|["']$/g, "");
 }
 
+/** 从正文开头的 frontmatter 里取某个字段（如 aka） */
+function textFmField(text: string, key: string): string {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (!m) return "";
+  const line = new RegExp(`^${key}\\s*:\\s*(.*)$`, "m").exec(m[1]);
+  if (!line) return "";
+  return line[1].trim().replace(/^["']|["']$/g, "");
+}
+
+/**
+ * 自动简称（头像框里的关键词，最多 4 个字/字母）：
+ * - 名字里有中文：取"中文字最多的那个词"的前 4 个字（"pickme 标注工具研发"→「标注工具」，「示例工具」→「示例工具」）
+ * - 全英文：取最后一个长度 ≥ 4 的词的前 4 个字母大写（"mvlab aula"→「AULA」，"mvlab omniwise"→「OMNI」）
+ * - 兜底：整名前 4 个字符
+ * 想要更贴的叫法，就在项目信息里手写「简称」（存 frontmatter：aka）——写成 2–6 个字都放得下。
+ */
+export function deriveAka(name: string): string {
+  const tokens = name.split(/[\s\-_·/]+/).filter((x) => x.length > 1);
+  const cjkCount = (t: string) => Array.from(t).filter((c) => /[\u2e80-\u9fff\uff00-\uffef]/.test(c)).length;
+  const bestCjk = tokens.filter((t) => cjkCount(t) > 0).sort((a, b) => cjkCount(b) - cjkCount(a))[0];
+  if (bestCjk) return Array.from(bestCjk).slice(0, 4).join("");
+  const latin = tokens.filter((t) => /^[A-Za-z0-9]+$/.test(t) && t.length >= 4).pop();
+  if (latin) return latin.slice(0, 4).toUpperCase();
+  return Array.from(name.trim()).slice(0, 4).join("");
+}
+
+/** 关键词的"宽度单位"：中文/全角算 1，其它算 0.55——头像框的宽窄与字号都按它算 */
+export function akaUnits(s: string): number {
+  return Array.from(s).reduce((n, ch) => n + (/[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+}
+
+/** 截到放得下的宽度（超了加省略号）；完整值留在 tooltip / 项目信息里 */
+export function fitAka(s: string, maxUnits: number): string {
+  if (akaUnits(s) <= maxUnits) return s;
+  const chars = Array.from(s);
+  while (chars.length > 1 && akaUnits(chars.join("") + "…") > maxUnits) chars.pop();
+  return chars.join("") + "…";
+}
+
 export class Store {
-  /** 由插件注入：store 内部改了设置（如订阅清单）时落盘 */
+  /** 由插件注入：store 内部改了设置时落盘 */
   onSettingsChange?: () => void | Promise<void>;
   /** 每次数据读完（load 完成）通知一声：日记块这类"不在视图里"的界面靠它跟着更新 */
   onDataChange?: () => void;
@@ -164,8 +186,9 @@ export class Store {
   tasks: Task[] = [];
   logs: Task[] = [];
   staff: Staff[] = [];
-  feeds: Feed[] = [];
   ideas: Idea[] = [];
+  /** 目标（方向）：TLT/goals.md，一行一个 */
+  goals: Goal[] = [];
   loaded = false;
   /** 正在读盘：这期间视图不要重画（数据是空的，重画会闪成空列表） */
   loading = false;
@@ -213,25 +236,11 @@ export class Store {
   }
 
   /** 个人源：私用草稿，可从这里发布 */
-  async ensurePersonalFeed() {
-    const path = normalizePath(`${this.settings.feedsFolder}/个人.md`);
-    if (this.app.vault.getAbstractFileByPath(path)) return;
-    // 个人源被发布出去了（文件已改名/改标志，映射还记着）：别再补一个空的，
-    // 否则取消发布会变成"并进这个空壳"，用户看到的是"消息被合并到别的源里去了"
-    const pubId = (this.settings.feedIds || {})["个人"];
-    if (pubId && this.app.vault.getAbstractFileByPath(normalizePath(`${this.settings.feedsFolder}/${pubId}.md`))) return;
-    await this.ensureFolder(this.settings.feedsFolder);
-    await this.createSafe(path,
-      `---\ntitle: 个人\npersonal: true\nowner: me\n---\n\n# 个人\n\n（只有自己看的草稿；从这里可以发布到「我发布的源」）\n`);
-  }
-
   async ensureVault() {
     await this.ensureFolder(this.settings.tasksFolder);
     await this.ensureFolder(this.settings.teamFolder);
-    await this.ensureFolder(this.settings.feedsFolder);
-    await this.ensureFolder(this.settings.logsFolder);
+
     await this.ensureFolder(this.settings.ideasFile.split("/").slice(0, -1).join("/") || ".");
-    await this.ensurePersonalFeed();
   }
 
   /** 只加载一次（视图可能早于 onload 就恢复，那时数据还没读） */
@@ -259,8 +268,9 @@ export class Store {
     this.tasks = [];
     this.logs = [];
     this.staff = [];
-    this.feeds = [];
     this.ideas = [];
+    this.goals = [];
+    this.projectAkas = {};
     this.tags = [];
 
     // 任务：一个项目一个文件，H2 = 里程碑，缩进 checklist = 步骤
@@ -275,6 +285,8 @@ export class Store {
       // 描述就存在项目文件的 frontmatter（desc）。**优先读正文**：metadataCache 是异步索引出来的，
       // 刚建/刚改的文件常常还取不到 frontmatter——那样描述会被读成空，改名保存时就把 desc 行删了（用户报过）。
       this.projectDescs[project] = textDesc(text) || asText(pfm["desc"]) || asText(pfm["description"]);
+      // 简称（头像上的关键词）：frontmatter 写 aka 就用手写的，否则按名字自动取
+      this.projectAkas[project] = textFmField(text, "aka") || asText(pfm["aka"]);
       this.projectPins[project] = pfm["pin"] === true || pfm["pin"] === "true";
       let milestone: string | undefined;
       const sections: string[] = [];
@@ -329,41 +341,6 @@ export class Store {
       this.staff.push(s);
     });
 
-    // 消息源：feeds/*.md
-    for (const file of this.filesIn(this.settings.feedsFolder)) {
-      const text = await this.app.vault.cachedRead(file);
-      const fm = (this.app.metadataCache.getFileCache(file)?.frontmatter || {}) as Record<string, unknown>;
-      const lines = text.split(/\r?\n/);
-      const items: Msg[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        if (/^#/.test(lines[i])) continue;
-        if (!/^\s*[-*+]\s+/.test(lines[i])) continue;
-        const body: string[] = [];
-        let j = i + 1;
-        while (j < lines.length && /^\s{2,}>/.test(lines[j])) { body.push(lines[j]); j++; }
-        const m = parseMsgLine(lines[i], file.basename, body);
-        if (m) items.push(m);
-        i = j - 1;
-      }
-      const title = asText(fm["title"]) || file.basename;
-      const alias = asText(fm["alias"]);
-      this.feeds.push({
-        id: file.basename,
-        file: file.path,
-        name: alias || title,
-        alias: alias || undefined,
-        remoteTitle: alias ? title : undefined,
-        desc: asText(fm["desc"]) || asText(fm["description"]),
-        cadence: asText(fm["cadence"]),
-        owner: asText(fm["owner"]),
-        mine: fm["mine"] === true || fm["owner"] === "me",
-        remote: asText(fm["remote"]),
-        hub: asText(fm["hub"]),
-        personal: fm["personal"] === true,
-        items,
-      });
-    }
-
     // 记录：logs 月文件
     for (const file of this.filesIn(this.settings.logsFolder)) {
       const text = await this.app.vault.cachedRead(file);
@@ -386,6 +363,17 @@ export class Store {
       }
     }
 
+    // 目标：单文件，一行一个（首个词＝关键词）
+    const goalsPath = normalizePath(this.settings.goalsFile || "TLT/goals.md");
+    const goalFile = this.asFile(this.app.vault.getAbstractFileByPath(goalsPath));
+    if (goalFile) {
+      const text = await this.app.vault.cachedRead(goalFile);
+      text.split(/\r?\n/).forEach((line, i) => {
+        const g = parseGoalLine(line, goalFile.path, i);
+        if (g) this.goals.push(g);
+      });
+    }
+
     await this.loadTags();
 
     // 兜底去重：同一行/同一文件只留一条（保留先出现的）
@@ -395,8 +383,8 @@ export class Store {
     };
     this.tasks = uniqBy(this.tasks, (t) => `${t.file}#${t.line}`);
     this.logs = uniqBy(this.logs, (t) => `${t.file}#${t.line}`);
-    this.feeds = uniqBy(this.feeds, (f) => f.file);       // 一个源一个文件
     this.staff = uniqBy(this.staff, (s) => s.file);
+    this.goals = uniqBy(this.goals, (g) => g.id);
 
     this.loaded = true;
     // 读完通知一声（下一拍）：日记块不在视图里，不通知它就一直是旧的
@@ -525,7 +513,13 @@ export class Store {
   projectDesc(name: string): string {
     return this.projectDescs[name] || "";
   }
+
+  /** 项目简称（头像上的关键词）：手写的 aka 优先，没有就按名字自动取 */
+  projectAka(name: string): string {
+    return this.projectAkas[name] || deriveAka(name);
+  }
   private projectDescs: Record<string, string> = {};
+  private projectAkas: Record<string, string> = {};
   /** 每个项目文件里的 ## 小节名（含还没有任务的空小节）：新建里程碑后要立刻看得见 */
   private projectSections = new Map<string, string[]>();
   /** 里程碑的显式状态（写在 ## 小节里的 `[ms:: 🌕] [ms-done:: 日期]` 那行），键＝`项目::里程碑` */
@@ -556,29 +550,35 @@ export class Store {
    * 项目信息：改名称（= 改文件名）与描述。
    * 改名会顺带把日志里的 [proj:: 旧名] 一起改掉，否则原来记的"做了什么"会对不上项目。
    */
-  async setProjectInfo(from: string, to: string, desc: string): Promise<{ ok: boolean; renamed: boolean; logs: number }> {
+  async setProjectInfo(from: string, to: string, desc: string, aka = ""): Promise<{ ok: boolean; renamed: boolean; logs: number }> {
     const clean = to.trim().replace(/[\\/:*?"<>|]/g, "");
     if (!clean) return { ok: false, renamed: false, logs: 0 };
     let file = await this.fileByPath(`${this.settings.tasksFolder}/${from}.md`);
     if (!file) return { ok: false, renamed: false, logs: 0 };
 
-    // 写描述：项目文件 frontmatter 的 desc（不碰标题下你自己写的那段 > 说明）
+    // 写描述与简称：项目文件 frontmatter 的 desc / aka（不碰标题下你自己写的那段 > 说明）
     const wantDesc = desc.trim();
+    const wantAka = aka.trim().replace(/\r?\n/g, " ");
     await this.app.vault.process(file, (data) => {
-      const stripped = data.replace(/^desc:.*\r?\n/m, "");
+      const stripped = data.replace(/^desc:.*\r?\n/m, "").replace(/^aka:.*\r?\n/m, "");
       const hasFm = /^---\r?\n/.test(stripped);
       const end = hasFm ? stripped.indexOf("\n---", 3) : -1;
       const head = hasFm && end > 0 ? stripped.slice(0, end) : "";
       const rest = hasFm && end > 0 ? stripped.slice(end) : stripped;
-      if (!wantDesc) return hasFm ? `${head}${rest}` : rest;      // 清空描述＝删掉这一行
-      const line = `desc: ${wantDesc.replace(/\r?\n/g, " ")}`;
-      return hasFm ? `${head}\n${line}${rest}` : `---\n${line}\n---\n\n${stripped}`;
+      const add: string[] = [];
+      if (wantDesc) add.push(`desc: ${wantDesc.replace(/\r?\n/g, " ")}`);
+      if (wantAka) add.push(`aka: ${wantAka}`);
+      if (!add.length) return hasFm ? `${head}${rest}` : rest;      // 都清空＝把这两行删掉
+      const body2 = add.map((l) => `\n${l}`).join("");
+      return hasFm ? `${head}${body2}${rest}` : `---${body2}\n---\n\n${stripped}`;
     });
     this.projectDescs[clean] = wantDesc;
+    this.projectAkas[clean] = wantAka;
     if (clean === from) return { ok: true, renamed: false, logs: 0 };
     // 改名等于换了 key：描述和置顶状态都要跟着搬，否则"改完名置顶就没了"（用户报过）
     if (this.projectPins[from]) { this.projectPins[clean] = true; delete this.projectPins[from]; }
     if (this.projectDescs[from] !== undefined) { this.projectDescs[clean] = this.projectDescs[from]; delete this.projectDescs[from]; }
+    if (this.projectAkas[from] !== undefined) { this.projectAkas[clean] = this.projectAkas[from]; delete this.projectAkas[from]; }
 
     // 改名：项目文件改名 + 日志里的 [proj::] 跟过来
     let target = normalizePath(`${this.settings.tasksFolder}/${clean}.md`);
@@ -1095,449 +1095,6 @@ export class Store {
     });
   }
 
-  /** 新建一个「我发布的源」文件 */
-  async createFeed(id: string, name: string) {
-    const safe = id.replace(/[\\/:*?"<>|]/g, "-");
-    const path = normalizePath(`${this.settings.feedsFolder}/${safe}.md`);
-    if (this.app.vault.getAbstractFileByPath(path)) return { ok: false, path };
-    await this.ensureFolder(this.settings.feedsFolder);
-    await this.createSafe(path, `---\ntitle: ${name}\nowner: me\nmine: true\n---\n\n# ${name}\n\n`);
-    return { ok: true, path };
-  }
-
-  /** 改源名称：只改 frontmatter 的 title，文件名与 id 不动 */
-  /**
-   * 改源名称。
-   * - 自己的源（个人 / 我发布的）：改的就是 title，发布出去的也叫这个名
-   * - 订阅别人的源：**只写本地别名 `alias`**，对方的名称不动；界面显示别名，详情里能看到原名
-   */
-  async renameFeed(feed: Feed, name: string): Promise<{ ok: boolean; alias: boolean }> {
-    const n = name.trim();
-    if (!n) return { ok: false, alias: false };
-    const file = await this.fileByPath(feed.file);
-    if (!file) return { ok: false, alias: false };
-    if (feed.remote) {
-      await this.app.vault.process(file, (data) => {
-        const stripped = data.replace(/^alias:.*\r?\n/m, "");
-        if (/^---\r?\n/.test(stripped)) {
-          const end = stripped.indexOf("\n---", 3);
-          const head = end > 0 ? stripped.slice(0, end) : stripped;
-          const rest = end > 0 ? stripped.slice(end) : "";
-          return `${head}\nalias: ${n}${rest}`;
-        }
-        return `---\nalias: ${n}\n---\n\n${stripped}`;
-      });
-      feed.alias = n;
-      feed.remoteTitle = feed.remoteTitle || feed.name;
-      feed.name = n;
-      return { ok: true, alias: true };
-    }
-    await this.app.vault.process(file, (data) => {
-      if (/^---\r?\n/.test(data)) {
-        const end = data.indexOf("\n---", 3);
-        const head = end > 0 ? data.slice(0, end) : data;
-        const rest = end > 0 ? data.slice(end) : "";
-        const next = /^title:.*$/m.test(head)
-          ? head.replace(/^title:.*$/m, `title: ${n}`)
-          : `${head}\ntitle: ${n}`;
-        return next + rest;
-      }
-      return `---\ntitle: ${n}\n---\n\n${data}`;
-    });
-    feed.name = n;   // 缓存可能滞后，界面先按新名字走
-    return { ok: true, alias: false };
-  }
-
-  /** 从一个源里搬走若干条消息（连同正文续行） */
-  private async takeMessages(from: Feed, msgs: Msg[]) {
-    const file = await this.fileByPath(from.file);
-    if (!file) return;
-    const keys = msgs.map((m) => `${m.date}\u0000${m.title}`);
-    await this.app.vault.process(file, (data) => {
-      const lines = data.split(/\r?\n/);
-      const out: string[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const l = lines[i];
-        const m = /^\s*[-*+]\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.+?)(?:\s+\[|$)/.exec(l);
-        if (m && keys.includes(`${m[1] || ""}\u0000${stripFields(m[2]).trim()}`)) {
-          while (i + 1 < lines.length && /^\s{2,}>/.test(lines[i + 1])) i++;
-          continue;
-        }
-        out.push(l);
-      }
-      return out.join("\n");
-    });
-  }
-
-  /**
-   * 发布一个源：
-   * - 个人 → 我发布的：新建 `feeds/<id>.md`，把选中的草稿搬过去
-   * - 已是发布源：只改 id/名称/说明
-   */
-  /**
-   * 改写源文件的 frontmatter 状态（个人 ↔ 已发布）。
-   * 个人源发布后应当**从「个人」挪到「我发布的」**，而不是另存一份——所以这里是就地改标志位。
-   */
-  private async setFeedFlags(feed: Feed, flags: { personal: boolean; mine: boolean; title?: string; desc?: string }) {
-    const file = await this.fileByPath(feed.file);
-    if (!file) console.warn("TLT: setFeedFlags 找不到文件", feed.file);
-    if (!file) return false;
-    await this.app.vault.process(file, (data) => {
-      const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(data);
-      const keep: string[] = [];
-      const body = m ? data.slice(m[0].length) : data;
-      if (m) {
-        for (const ln of m[1].split(/\r?\n/)) {
-          const k = ln.split(":")[0].trim();
-          if (["personal", "mine", "title", "desc"].includes(k)) continue;
-          if (ln.trim()) keep.push(ln);
-        }
-      }
-      if (flags.title !== undefined) keep.unshift(`title: ${flags.title}`);
-      if (flags.desc !== undefined && flags.desc) keep.push(`desc: ${flags.desc}`);
-      if (flags.personal) keep.push("personal: true");
-      if (flags.mine) keep.push("mine: true");
-      if (!keep.some((l) => l.startsWith("owner:"))) keep.push("owner: me");
-      return `---\n${keep.join("\n")}\n---\n${body}`;
-    });
-    return true;
-  }
-
-  /** 把个人源就地变成「我发布的」：文件改名成发布 id，标志位翻转，消息留在原地 */
-  private async promoteToPublished(from: Feed, id: string, name: string, desc?: string, cadence?: string) {
-    const target = normalizePath(`${this.settings.feedsFolder}/${id}.md`);
-    const file = await this.fileByPath(from.file);
-    if (!file) return null;
-    if (target !== from.file) {
-      await this.ensureFolder(this.settings.feedsFolder);
-      if (this.app.vault.getAbstractFileByPath(target)) return null;   // 目标已被占用，交给调用方换 id
-      await this.app.fileManager.renameFile(file, target);
-    }
-    await this.setFeedFlags({ ...from, file: target }, { personal: false, mine: true, title: name, desc });
-    if (cadence) {
-      const f2 = await this.fileByPath(target);
-      if (f2) {
-        await this.app.vault.process(f2, (data) => (/^cadence:/m.test(data) ? data : data.replace(/^---\n([\s\S]*?)\n---/, (_a, b) => `---\n${b}\ncadence: ${cadence}\n---`)));
-      }
-    }
-    return target;
-  }
-
-  async publishSource(from: Feed, opts: { name: string; desc?: string; cadence?: string; hub?: string }) {
-    // 发布目标只在这里给（消息中心的发布弹窗），不在设置里配；记住了下次自动填
-    if (opts.hub && opts.hub.trim()) {
-      this.settings.lastHub = opts.hub.trim().replace(/\/$/, "");
-      await this.saveSettingsSafe();
-    }
-    const name = (opts.name || "").trim();
-    if (!name) return { ok: false as const, reason: "empty" };
-
-    // id 不让用户填：按名字生成，重名自动加序号；同一个源再次发布沿用上次的 id
-    // 只有"同一个源、同一个名字"才沿用上次的 id；改了名字就按新名字重新派生
-    const rememberedId = (this.settings.feedIds || {})[from.id];
-    const rememberedName = (this.settings.feedNames || {})[from.id];
-    const remembered = rememberedId && rememberedName === name ? rememberedId : undefined;
-    const clean = (t: string) => Array.from(t).map((c) => ('\\/:*?"<>|#[]^'.includes(c) ? "-" : c)).join("");
-    // 新 ID 一律 slug+短哈希（纯 ASCII）：中文名不再变成 %E4%B8%AA… 这种乱码，
-    // 而且不同人发布同名源时哈希不同，不会互相覆盖
-    let id = remembered || this.publishIdFor(name);
-    if (!remembered) id = clean(id);
-    let target = normalizePath(`${this.settings.feedsFolder}/${id}.md`);
-    if (!remembered) {
-      let base = id, n = 2;
-      while (this.app.vault.getAbstractFileByPath(target) && target !== from.file) {
-        id = `${base}-${n++}`;
-        target = normalizePath(`${this.settings.feedsFolder}/${id}.md`);
-      }
-    }
-
-    if (from.personal || !from.remote) {
-      // 本地源（个人源、以及自己建的草稿源）：就地转成已发布——
-      // 文件改名成它的发布 ID，不另存一份、也不把消息搬来搬去
-      let pid = id;
-      let target2 = normalizePath(`${this.settings.feedsFolder}/${pid}.md`);
-      if (target2 !== from.file && this.app.vault.getAbstractFileByPath(target2)) {
-        let base = id, n = 2;
-        while (this.app.vault.getAbstractFileByPath(normalizePath(`${this.settings.feedsFolder}/${base}-${n}.md`))) n++;
-        pid = `${base}-${n}`;
-        target2 = normalizePath(`${this.settings.feedsFolder}/${pid}.md`);
-      }
-      const made = await this.promoteToPublished(from, pid, name, opts.desc, opts.cadence);
-      if (!made) return { ok: false as const, reason: "rename" };
-      this.settings.feedIds = { ...(this.settings.feedIds || {}), [from.id]: pid };
-      this.settings.feedNames = { ...(this.settings.feedNames || {}), [from.id]: name };
-      return { ok: true as const, path: made, moved: 0, id: pid };
-    }
-
-    const head = [
-      "---",
-      `title: ${name}`,
-      "owner: me",
-      "mine: true",
-      opts.desc ? `desc: ${opts.desc}` : "",
-      opts.cadence ? `cadence: ${opts.cadence}` : "",
-      "---",
-      "",
-      `# ${name}`,
-      "",
-    ].filter((x, i) => x !== "" || i === 3).join("\n") + "\n";
-
-    const lineOf = (m: Msg) =>
-      newMsgLine(m) + (m.body ? `\n  > ${m.body.replace(/\r?\n/g, "\n  > ")}` : "");
-    const msgs = from.items.slice();
-    const keyOf = (date: string, title: string) => `${date}\u0000${title}`;
-
-    const file = this.asFile(this.app.vault.getAbstractFileByPath(target));
-    let moved = 0;
-    if (!file) {
-      await this.ensureFolder(this.settings.feedsFolder);
-      await this.createSafe(target, head + msgs.map(lineOf).join("\n") + "\n");
-      moved = msgs.length;
-    } else {
-      // 已存在：按「日期+标题」去重后追加，重复发布会覆盖标题/说明
-      const old = await this.app.vault.cachedRead(file);
-      const have = new Set(
-        old.split(/\r?\n/)
-          .map((l) => /^\s*[-*+]\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.+?)(?:\s+\[|$)/.exec(l))
-          .filter(Boolean)
-          .map((m) => keyOf(m[1] || "", stripFields(m[2]).trim())),
-      );
-      const fresh = msgs.filter((m) => !have.has(keyOf(m.date, m.title)));
-      await this.app.vault.process(file, (data) => {
-        const updated = /^---\r?\n[\s\S]*?\r?\n---/.test(data)
-          ? data.replace(/^---\r?\n([\s\S]*?)\r?\n---/, (_all, body: string) => {
-              const b = /^title:.*$/m.test(body) ? body.replace(/^title:.*$/m, `title: ${name}`) : `${body}\ntitle: ${name}`;
-              return `---\n${b}\n---`;
-            })
-          : `${head}${data}`;
-        const tail = fresh.length ? `\n${fresh.map(lineOf).join("\n")}` : "";
-        return `${updated.replace(/\s*$/, "")}\n${tail}\n`.replace(/\n{3,}/g, "\n\n");
-      });
-      moved = fresh.length;
-    }
-
-    // 从来源里把这几条搬走（搬失败也不该让整个发布回滚）
-    if (from.file !== target && msgs.length) {
-      try { await this.takeMessages(from, msgs); } catch { /* 留在原处最多是重复，不丢 */ }
-    }
-    this.settings.feedIds = { ...(this.settings.feedIds || {}), [from.id]: id };
-    return { ok: true as const, path: target, moved, id };
-  }
-
-  /** 6 位短哈希（FNV-1a，够用且无依赖） */
-  private shortHash(input: string): string {
-    let h = 0x811c9dc5;
-    for (let i = 0; i < input.length; i++) {
-      h ^= input.charCodeAt(i);
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return h.toString(36).padStart(6, "0").slice(0, 6);
-  }
-
-  /** 文件名/URL 友好的 slug：保留 ASCII 字母数字，其余折叠成 - */
-  private slug(text: string): string {
-    const ascii = text.normalize("NFKD").replace(/[^\x20-\x7E]/g, "");
-    return ascii.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
-  }
-
-  /**
-   * 发布 ID：给订阅地址用，必须是纯 ASCII、短、且"我和别人同名也不会撞"。
-   * = slug(名字) + 短哈希(发布者名 + 名字 + 每库随机盐)。
-   * 同一个人同一个名字永远得到同一个 ID（重复发布会沿用）。
-   */
-  publishIdFor(name: string): string {
-    if (!this.settings.publisherSalt) {
-      this.settings.publisherSalt = Math.random().toString(36).slice(2, 10);
-    }
-    const who = this.settings.publisherName || "tlt";
-    const slug = this.slug(name) || "feed";
-    return `${slug}-${this.shortHash(`${who}|${name}|${this.settings.publisherSalt}`)}`;
-  }
-
-  /** 订阅地址里能不能安全使用的 ID（纯 ASCII、无空格/斜杠） */
-  static isCleanId(id: string): boolean {
-    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(id);
-  }
-
-  /** 取消发布：把内容并回个人源，然后把这个源文件删掉（进系统回收站） */
-  /**
-   * 取消发布：把「我发布的」源就地变回个人源（改名回 个人.md 并翻转标志）。
-   * 如果已经有另一个个人源，就把消息并进去、删掉这个文件（老数据兼容）。
-   */
-  async demoteToPersonal(feed: Feed, personalId: string) {
-    const home = normalizePath(`${this.settings.feedsFolder}/${personalId}.md`);
-    if (feed.file === home) {
-      await this.setFeedFlags(feed, { personal: true, mine: false, title: feed.name || personalId });
-      return 0;
-    }
-    const file = await this.fileByPath(feed.file);
-    if (!file) return -1;
-    const homeFile = this.asFile(this.app.vault.getAbstractFileByPath(home));
-
-    if (!homeFile) {
-      // 个人源不在（发布时改名走了）：就地改名回个人，消息原样带回来。
-      // 名字保持用户改过的那个（不强行改回「个人」）
-      await this.app.fileManager.renameFile(file, home);
-      await this.setFeedFlags({ ...feed, file: home }, { personal: true, mine: false, title: feed.name || personalId });
-      return 0;
-    }
-
-    // 个人源在，但里面没有任何消息（多半是插件自动补的空壳）→ 用它换掉，不合并
-    const homeText = await this.app.vault.cachedRead(homeFile);
-    const homeMsgs = (homeText.match(/^\s*[-*+]\s+/gm) || []).length;
-    if (homeMsgs === 0) {
-      await this.app.fileManager.trashFile(homeFile);
-      await this.app.fileManager.renameFile(file, home);
-      await this.setFeedFlags({ ...feed, file: home }, { personal: true, mine: false, title: feed.name || personalId });
-      return 0;
-    }
-
-    // 个人源里确实有内容：只能并回去（老的兜底路径），调用方会提示"已合并 N 条"
-    return this.foldBackToPersonal(feed, personalId);
-  }
-
-  async foldBackToPersonal(feed: Feed, personalId: string) {
-    const personal = this.feeds.find((f) => f.id === personalId);
-    const home = personal ? personal.file : normalizePath(`${this.settings.feedsFolder}/${personalId}.md`);
-
-    // 直接读盘，不用内存里的 items：刚发布完那一瞬缓存可能是空的
-    const src = await this.fileByPath(feed.file);
-    let body = "";
-    if (src) {
-      const raw = await this.app.vault.read(src);
-      body = String(raw)
-        .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")     // 去掉 frontmatter
-        .replace(/^\s*#.*$/gm, "")                          // 去掉标题行
-        .trim();
-    }
-    const count = (body.match(/^\s*[-*+]\s+/gm) || []).length;
-
-    let pf = await this.fileByPath(home);
-    if (!pf) {
-      const t = personal ? personal.name : "个人";
-      await this.ensureFolder(this.settings.feedsFolder);
-      await this.createSafe(home, `---\ntitle: ${t}\npersonal: true\nowner: me\n---\n\n# ${t}\n\n`);
-      pf = await this.fileByPath(home);
-    }
-    if (!pf) return -1;                     // 落不了地就别删源文件，宁可留着重试
-    if (body) {
-      // 按「日期+标题」去重，避免并回去出现两份
-      await this.app.vault.process(pf, (data) => {
-        const have = new Set(
-          data.split(/\r?\n/)
-            .map((l) => /^\s*[-*+]\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.+?)(?:\s+\[|$)/.exec(l))
-            .filter(Boolean)
-            .map((m) => `${m[1] || ""}\u0000${stripFields(m[2]).trim()}`),
-        );
-        const add = body.split(/\r?\n/).filter((l) => {
-          const m = /^\s*[-*+]\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.+?)(?:\s+\[|$)/.exec(l);
-          if (!m) return false;
-          return !have.has(`${m[1] || ""}\u0000${stripFields(m[2]).trim()}`);
-        });
-        return `${data.replace(/\s*$/, "")}\n${add.join("\n")}\n`;
-      });
-    }
-    await this.trashFeedFile(feed);
-    return count;
-  }
-
-  /** 删掉一个源文件（默认进回收站，可直接恢复） */
-  async trashFeedFile(feed: Feed) {
-    const file = await this.fileByPath(feed.file);
-    if (!file) return false;
-    try {
-      // 优先走 FileManager：尊重用户在 Obsidian 里的删除偏好（回收站 / 永久删）
-      const fm = this.app.fileManager;
-      if (fm && typeof fm.trashFile === "function") { await fm.trashFile(file); return true; }
-    } catch { /* 落空 */ }
-    return false;
-  }
-
-  /** 在某个源里发布一条消息 */
-  async addMessage(feedName: string, m: Partial<Msg> & { title: string }) {
-    const feed = this.feeds.find((f) => f.id === feedName);
-    const path = feed ? feed.file : normalizePath(`${this.settings.feedsFolder}/${feedName}.md`);
-    let file = await this.fileByPath(path);
-    const line = newMsgLine(m) + (m.body ? `\n  > ${m.body.replace(/\n/g, "\n  > ")}` : "");
-    if (!file) {
-      const head = `---\ntitle: ${feedName}\nmine: true\nowner: me\n---\n\n# ${feedName}\n\n${line}\n`;
-      await this.createSafe(path, head);
-      return;
-    }
-    await this.app.vault.process(file, (data) => `${data.replace(/\s*$/, "")}\n${line}\n`);
-  }
-
-  /** 改一条消息：整行 + 续行一起重写（5W 都在行内字段里） */
-  async updateMessage(feedId: string, msg: Msg, patch: Partial<Msg>): Promise<boolean> {
-    const feed = this.feeds.find((f) => f.id === feedId);
-    const path = feed ? feed.file : normalizePath(`${this.settings.feedsFolder}/${feedId}.md`);
-    const file = await this.fileByPath(path);
-    if (!file) return false;
-    const next: Msg = { ...msg, ...patch, feed: feedId, id: msg.id, title: patch.title ?? msg.title };
-    await this.app.vault.process(file, (data) => {
-      const lines = data.split(/\r?\n/);
-      let start = lines.findIndex((l) => /^\s*[-*+]\s+/.test(l) && l.includes(msg.title) &&
-        (l.includes(`[mid:: ${msg.id}]`) || !msg.id.includes("#")));
-      if (start < 0) start = lines.findIndex((l) => l.includes(msg.title));
-      if (start < 0) return data;
-      let end = start + 1;
-      while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
-      const head = newMsgLine(next) + (next.body ? `\n  > ${next.body.replace(/\r?\n/g, "\n  > ")}` : "");
-      lines.splice(start, end - start, ...head.split("\n"));
-      return lines.join("\n");
-    });
-    await this.syncPublishedFeed(feedId);          // 已发布的源：改完顺手同步（没发布就什么都不做）
-    return true;
-  }
-
-  /**
-   * 删一条消息（连同它的引用块正文）。
-   * 只有自己拥有的源能删；如果是**已发布**的源，删完顺手把这份最新清单推上去——
-   * 服务端是整份替换（/publish），所以订阅者下一轮拉取就少掉这条。
-   * 返回 pushed 让界面能如实说"推上去了 / 下次推送再同步"。
-   */
-  async deleteMessage(feedId: string, msg: Msg): Promise<{ ok: boolean; pushed: boolean }> {
-    const feed = this.feeds.find((f) => f.id === feedId);
-    const path = feed ? feed.file : normalizePath(`${this.settings.feedsFolder}/${feedId}.md`);
-    const file = await this.fileByPath(path);
-    if (!file) return { ok: false, pushed: false };
-    let ok = false;
-    await this.app.vault.process(file, (data) => {
-      const lines = data.split(/\r?\n/);
-      const hit = (l: string) => /^\s*[-*+]\s+/.test(l) && l.includes(msg.title);
-      let start = lines.findIndex((l) => hit(l) && l.includes(`[mid:: ${msg.id}]`));
-      if (start < 0) start = lines.findIndex(hit);
-      if (start < 0) return data;
-      let end = start + 1;
-      while (end < lines.length && /^\s{2,}>/.test(lines[end])) end++;
-      lines.splice(start, end - start);
-      ok = true;
-      return lines.join("\n");
-    });
-    if (!ok || !feed) return { ok, pushed: false };
-    return { ok, pushed: await this.syncPublishedFeed(feedId) };
-  }
-
-  /**
-   * 已发布的源改完（增/删/改消息）之后：先把内存跟文件对齐，再把**最新整份清单**推上去。
-   * 一定要先 load()：不重读的话 publishFeed 拿的是旧的 items，删除根本传不到服务端。
-   */
-  async syncPublishedFeed(feedId: string): Promise<boolean> {
-    const pid = (this.settings.feedIds || {})[feedId];
-    await this.load();
-    const feed = this.feeds.find((f) => f.id === feedId) || this.feeds.find((f) => f.file.endsWith(`/${pid}.md`));
-    if (!feed) return false;
-    const hub = feed.hub || this.settings.lastHub || "";
-    if (!pid || !hub) return false;
-    try {
-      await this.publishFeed(feed, hub, pid);
-      return true;
-    } catch (e) {
-      console.warn("TLT: 推送失败，下次推送会补上", e);
-      return false;
-    }
-  }
-
   /** 改写记录正文：替换该行后面的引用块 */
   /** 改一条记录的时间段（日程拖拽用）：只动行首的 09:30–11:00 那一截 */
   async setLogTime(log: Task, st: string, en: string): Promise<boolean> {
@@ -1758,30 +1315,6 @@ export class Store {
     return true;
   }
 
-  async setMsgState(feedName: string, msg: Msg, state: "live" | "ended") {
-    const feed = this.feeds.find((f) => f.id === feedName);
-    if (!feed) return;
-    const file = await this.fileByPath(feed.file);
-    if (!file) return;
-    await this.app.vault.process(file, (data) => {
-      const lines = data.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        if (!/^\s*[-*+]\s+/.test(lines[i])) continue;
-        if (!lines[i].includes(msg.title)) continue;
-        if (msg.date && !lines[i].includes(msg.date)) continue;
-        if (state === "ended") {
-          lines[i] = setTaskField(lines[i], "state", "ended");
-          lines[i] = setTaskField(lines[i], "ended", todayISO());     // 结束发布时间自动补
-        } else {
-          lines[i] = setTaskField(lines[i], "state", null);
-          lines[i] = setTaskField(lines[i], "ended", null);           // 恢复：结束时间去掉
-        }
-        break;
-      }
-      return lines.join("\n");
-    });
-  }
-
   /* ---------- 标签库（TLT/tags.md，一行一个） ---------- */
 
   tags: string[] = [];
@@ -1917,36 +1450,128 @@ export class Store {
     return true;
   }
 
-  /* ---------------- 人员 ---------------- */
+  /* ---------------- 目标（方向） ---------------- */
+
+  goalByKey(key: string): Goal | undefined {
+    const k = key.trim().toLowerCase();
+    return this.goals.find((g) => g.key.toLowerCase() === k);
+  }
+
+  private goalsFileOrCreate(): Promise<TFile | null> { return this.fileByPath(normalizePath(this.settings.goalsFile || "TLT/goals.md")); }
 
   /**
-   * 删除消息源——**只允许删个人源**。
-   * 发布过的源要先「取消发布」（内容搬回个人），订阅来的源走「取消订阅」——
-   * 这两类都不该被直接删掉（前者服务端还挂着一份，后者是别人的东西）。
+   * 改一个文件的通用写法：优先 `vault.process`（新 API）；环境里没有就退到 `read + modify`
+   * （两者都是老牌 API）。以后别的写入想复用也可以走这里。
    */
-  async removeFeed(feed: Feed): Promise<{ ok: boolean; reason?: "mine" | "remote" | "missing" }> {
-    if (feed.mine && !feed.personal) return { ok: false, reason: "mine" };
-    if (feed.remote) return { ok: false, reason: "remote" };
-    const file = await this.fileByPath(feed.file);
-    if (!file) return { ok: false, reason: "missing" };
-    await this.app.fileManager.trashFile(file);      // 按用户的删除偏好走（默认进回收站，可恢复）
-    this.feeds = this.feeds.filter((f) => f.file !== feed.file);
-    return { ok: true };
+  private async processFile(file: TFile, fn: (data: string) => string): Promise<void> {
+    const vault = this.app.vault as unknown as { process?: (f: TFile, fn: (d: string) => string) => Promise<string> };
+    if (typeof vault.process === "function") { await vault.process(file, fn); return; }
+    await this.app.vault.modify(file, fn(await this.app.vault.read(file)));
   }
 
-  /** 这个源里有多少条消息（删之前提示用） */
-  feedItemCount(feed: Feed): number { return feed.items.length; }
-
-  /** 新建一个个人消息源（feeds/<名字>.md，personal: true） */
-  async createPersonalFeed(name: string): Promise<boolean> {
-    const clean = name.trim().replace(/[\\/:*?"<>|]/g, "-");
-    if (!clean) return false;
-    const path = normalizePath(`${this.settings.feedsFolder}/${clean}.md`);
-    if (this.asFile(this.app.vault.getAbstractFileByPath(path))) return false;
-    await this.ensureFolder(this.settings.feedsFolder);
-    await this.createSafe(path, `---\ntitle: ${clean}\npersonal: true\nowner: me\n---\n\n# ${clean}\n\n`);
+  async addGoal(g: { key: string; content?: string }): Promise<boolean> {
+    const key = g.key.trim();
+    if (!key) return false;
+    const path = normalizePath(this.settings.goalsFile || "TLT/goals.md");
+    const line = newGoalLine({ key, content: g.content });
+    let file = await this.fileByPath(path);
+    if (!file) {
+      await this.createSafe(path, `# 目标\n\n${line}\n`);
+      return true;
+    }
+    await this.processFile(file, (data) => `${data.replace(/\s*$/, "")}\n${line}\n`);
     return true;
   }
+
+  async updateGoal(g: Goal, patch: { key?: string; content?: string }): Promise<boolean> {
+    const file = await this.fileByPath(g.file);
+    if (!file) return false;
+    const next = newGoalLine({
+      key: (patch.key ?? g.key).trim(),
+      content: patch.content ?? g.content,
+    });
+    await this.processFile(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      let at = g.line;
+      if (!/^\s*[-*+]\s+/.test(lines[at] || "")) {
+        at = lines.findIndex((l) => parseGoalLine(l, g.file, 0)?.key === g.key);
+        if (at < 0) return data;
+      }
+      lines[at] = next;
+      return lines.join("\n");
+    });
+    return true;
+  }
+
+  async deleteGoal(g: Goal): Promise<boolean> {
+    const file = await this.fileByPath(g.file);
+    if (!file) return false;
+    await this.processFile(file, (data) => {
+      const lines = data.split(/\r?\n/);
+      let at = g.line;
+      if (!(parseGoalLine(lines[at] || "", g.file, 0)?.key === g.key)) {
+        at = lines.findIndex((l) => parseGoalLine(l, g.file, 0)?.key === g.key);
+        if (at < 0) return data;
+      }
+      lines.splice(at, 1);
+      return lines.join("\n");
+    });
+    return true;
+  }
+
+  /**
+   * 老目标格式的一次性整理：`- title 个人成就 [desc:: …]`（说明还可能跨行）→ `- title 个人成就 …`。
+   * 只在插件启动时跑一次（由 settings.goalsMerged 把关）；改之前先把原文件另存一份 .bak-日期.md。
+   */
+  async migrateGoalsFormat(): Promise<{ changed: number; backup?: string }> {
+    const path = normalizePath(this.settings.goalsFile || "TLT/goals.md");
+    const file = await this.fileByPath(path);
+    if (!file) return { changed: 0 };
+    const vault = this.app.vault as unknown as { read?: (f: TFile) => Promise<string> };
+    const text = typeof vault.read === "function" ? await vault.read(file) : await this.app.vault.cachedRead(file);
+    const lines = text.split(/\r?\n/);
+    const out: string[] = [];
+    let changed = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const m = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (!m) { out.push(line); continue; }
+      // 把这条目标后面的"续行"先收起来（旧说明里的换行会写成裸行，像用户报的那次）
+      const parts = [m[1]];
+      let j = i + 1;
+      while (j < lines.length) {
+        const nx = lines[j];
+        if (!nx.trim() || /^\s*#/.test(nx) || /^\s*[-*+]\s+/.test(nx)) break;
+        parts.push(nx);
+        j++;
+      }
+      i = j - 1;
+      let raw = parts.join(" ").replace(/\s{2,}/g, " ").trim();
+      // 老的 [desc:: …]：可能在行内闭合，也可能一路吃到这条的末尾
+      const dm = /\[desc::\s*([\s\S]*?)\]?\s*$/.exec(raw);
+      if (dm) raw = raw.slice(0, dm.index).trim() + " " + dm[1].replace(/\s+/g, " ").trim();
+      raw = raw.trim();
+      const km = /^([^\s·:：]+)\s*[·:：]?\s*(.*)$/.exec(raw);
+      const key = (km ? km[1] : raw).trim();
+      const content = cleanGoalContent(km ? km[2] : "");
+      const next = `- ${key}${content ? ` ${content}` : ""}`;
+      if (next !== line) changed++;
+      out.push(next);
+    }
+    const nextText = out.join("\n");
+    if (nextText === text) return { changed: 0 };
+    const stamp = todayISO().replace(/-/g, "");
+    let backup: string | undefined;
+    try {
+      const bak = path.replace(/\.md$/, `.bak-${stamp}.md`);
+      await this.app.vault.create(bak, text);
+      backup = bak;
+    } catch (e) { console.error("TLT: 目标迁移备份失败（照常继续）", e); }
+    await this.processFile(file, () => nextText);
+    return { changed, backup };
+  }
+
+  /* ---------------- 人员 ---------------- */
 
   async addStaff(name: string, role?: string) {
     const clean = name.trim().replace(/[\\/:*?"<>|]/g, "-");
@@ -1963,315 +1588,6 @@ export class Store {
     if (!f) return false;
     await this.app.fileManager.trashFile(f);
     return true;
-  }
-
-  /* ---------------- Hub：发布 / 拉取 ---------------- */
-
-  /** 统一走 requestUrl：不受 CORS 限制，也不触发审核的 fetch 警告 */
-  private async httpJson<T>(url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-    const res = await requestUrl({
-      url,
-      method: init.method || "GET",
-      contentType: "application/json",
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      throw: false,
-    });
-    if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
-    return res.json as T;
-  }
-
-  /** 把一个本地源的全部消息推给发布服务 */
-  /**
-   * 已发布但 ID 不干净（老版本用中文名当 ID）→ 换成 slug+哈希的新 ID。
-   * 返回最终使用的 ID；换过就顺手把文件改名，订阅地址也就跟着变干净。
-   */
-  async ensureCleanPublishId(feed: Feed): Promise<{ id: string; changed: boolean }> {
-    const current = (this.settings.feedIds || {})[feed.id] || feed.id;
-    if (Store.isCleanId(current)) return { id: current, changed: false };
-    const next = this.publishIdFor(feed.name);
-    const file = await this.fileByPath(feed.file);
-    if (file) {
-      const target = normalizePath(`${this.settings.feedsFolder}/${next}.md`);
-      if (!this.app.vault.getAbstractFileByPath(target)) {
-        try { await this.app.fileManager.renameFile(file, target); } catch { /* 改不动就沿用旧 ID */ }
-      }
-    }
-    const ids = { ...(this.settings.feedIds || {}) };
-    delete ids[feed.id];
-    ids[next] = next;                       // 已发布的源：文件名就是 ID
-    this.settings.feedIds = ids;
-    return { id: next, changed: true };
-  }
-
-  async publishFeed(feed: Feed, hubUrl: string, publishId?: string) {
-    const base = hubUrl.replace(/\/$/, "");
-    const pid = publishId || (this.settings.feedIds || {})[feed.id] || feed.id;
-    const owner = this.settings.publisherName || "tlt";
-    await this.httpJson<PublishResult>(`${base}/register`, {
-      method: "POST",
-      body: { id: pid, title: feed.name, desc: feed.desc, owner },
-    });
-    // mid 要**稳定**：以前用序号，删掉中间一条会让后面所有 id 都变，
-    // 订阅者那边就会被当成"旧的没了 + 新的来了"。改成按内容生成，同日同名再补序号。
-    const slug = (t: string) => t.trim().replace(/\s+/g, "_").replace(/[[\]:#|]/g, "").slice(0, 40) || "msg";
-    const seenMid = new Map<string, number>();
-    const items = feed.items.map((m) => {
-      const base = `${pid}-${m.date}-${slug(m.title)}`;
-      const n = (seenMid.get(base) || 0) + 1;
-      seenMid.set(base, n);
-      return {
-        mid: n > 1 ? `${base}-${n}` : base,
-        date: m.date, title: m.title, kind: m.kind, place: m.place, who: m.who,
-        star: m.star, state: m.state, until: m.until, ended: m.ended, body: m.body,
-      };
-    });
-    return await this.httpJson<PublishResult>(`${base}/publish`, {
-      method: "POST",
-      body: { id: pid, title: feed.name, items },
-    });
-  }
-
-  /** 取消发布：从发布服务上摘掉这个源 */
-  async unpublishFeed(publishId: string, hubUrl: string) {
-    const base = hubUrl.replace(/\/$/, "");
-    try { await this.httpJson<unknown>(`${base}/feed?id=${encodeURIComponent(publishId)}`, { method: "DELETE" }); return true; }
-    catch { return false; }
-  }
-
-  /** 给拉取服务加一个订阅地址 */
-  /** 订阅（按规范化 URL 去重，返回 { ok, count, existed }） */
-  /**
-   * 订阅一个源：**直接抓这个地址**，不再要求先配一个"同步服务"。
-   * 传进来的就是源本身的 URL（TLT feed JSON 或 RSS/Atom），多少不同 IP 都可以。
-   */
-  async subscribeRemote(feedUrl: string, name?: string) {
-    const url = feedUrl.trim();
-    if (!url) return { ok: false as const, count: 0, reason: "empty" as const };
-    // 「这是不是我自己发布的」要比发布用的 ID，不能比本地文件名
-    const myIds = new Set(Object.values(this.settings.feedIds || {}));
-    this.feeds.filter((f) => f.mine).forEach((f) => myIds.add(f.id));
-    const inUrl = /[?&]id=([^&]+)/.exec(url)?.[1] ?? "";
-    if (inUrl && myIds.has(inUrl)) return { ok: false as const, count: 0, existed: true, reason: "self" as const };
-    // 已经在订阅里了
-    const list0 = this.settings.subs || [];
-    if (list0.some((u) => u === url)) return { ok: true as const, count: list0.length, existed: true };
-    let remote: { title: string; owner: string; items: WireItem[] };
-    try {
-      remote = await this.fetchFeedRemote(url);
-    } catch (e) {
-      return { ok: false as const, count: 0, reason: "fetch" as const, error: String(e) };
-    }
-    const r = await this.applyRemoteFeed({
-      url, ok: true, title: name?.trim() || remote.title, owner: remote.owner,
-      items: remote.items, fetchedAt: new Date().toISOString(),
-    });
-    this.settings.subs = [...list0, url];
-    await this.saveSettingsSafe();
-    await this.load();
-    return { ok: true as const, count: r.added, existed: false };
-  }
-
-  /** 把这个源的发布目标记进文件（frontmatter 的 hub:），下次推送/展示订阅地址都用它 */
-  async setFeedHub(feed: Feed, hub: string) {
-    const file = await this.fileByPath(feed.file);
-    if (!file || !hub) return false;
-    const clean = hub.trim().replace(/\/$/, "");
-    await this.app.vault.process(file, (text) => {
-      if (/^hub:\s*/m.test(text)) return text.replace(/^hub:\s*.*$/m, `hub: ${clean}`);
-      if (/^---\r?\n/.test(text)) return text.replace(/^---\r?\n/, `---\nhub: ${clean}\n`);
-      return `---\nhub: ${clean}\n---\n\n${text}`;
-    });
-    feed.hub = clean;
-    return true;
-  }
-
-  /** 忘掉一个订阅（本地记录）：文件由调用方决定删还是留 */
-  async forgetSub(feedUrl: string) {
-    this.settings.subs = (this.settings.subs || []).filter((u) => u !== feedUrl);
-    await this.saveSettingsSafe();
-    return true;
-  }
-
-  /** 兼容旧调用：现在只清本地那条订阅记录（服务端订阅表不再参与拉取） */
-  async unsubscribeRemote(syncUrl: string, feedUrl: string) {
-    void syncUrl;
-    return this.forgetSub(feedUrl);
-  }
-
-  /**
-   * 直接抓一个订阅地址——**不经过任何"同步服务"**。
-   * 支持两种：TLT 的源 JSON（{title, owner, items[]}）和 RSS / Atom（XML）。
-   * 这样订阅多少个不同 IP 的源都行，每个源只管自己的地址。
-   */
-  async fetchFeedRemote(url: string): Promise<{ title: string; owner: string; items: WireItem[]; at?: string }> {
-    const res = await requestUrl({ url, method: "GET", throw: false });
-    const text = res.text ?? "";
-    if (/^\s*</.test(text)) return this.parseFeedXml(text);
-    const data = JSON.parse(text) as { title?: string; owner?: string; items?: WireItem[]; updated?: string };
-    return {
-      title: asText(data.title) || this.hostOf(url),
-      owner: asText(data.owner),
-      items: Array.isArray(data.items) ? data.items : [],
-      at: asText(data.updated) || new Date().toISOString(),
-    };
-  }
-
-  /** RSS / Atom → 统一的消息条目（尽量宽松：取得到就取，取不到就跳过） */
-  private parseFeedXml(xml: string): { title: string; owner: string; items: WireItem[]; at?: string } {
-    const doc = new DOMParser().parseFromString(xml, "text/xml");
-    const isAtom = !!doc.querySelector("feed");
-    const feedEl = doc.querySelector(isAtom ? "feed" : "channel");
-    const title = asText(feedEl?.querySelector(isAtom ? ":scope > title" : "title")?.textContent).trim();
-    const owner = asText(feedEl?.querySelector(isAtom ? "author > name" : "managingEditor")?.textContent).trim();
-    const iso = (raw?: string) => {
-      const t = Date.parse(asText(raw));
-      if (Number.isNaN(t)) return "";
-      const d = new Date(t);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    };
-    const items: WireItem[] = [];
-    doc.querySelectorAll(isAtom ? "entry" : "item").forEach((el) => {
-      const t = asText(el.querySelector(isAtom ? "title" : "title")?.textContent).trim();
-      if (!t) return;
-      const date = iso(el.querySelector(isAtom ? "updated" : "pubDate")?.textContent);
-      const link = asText(el.querySelector(isAtom ? "id" : "guid")?.textContent) || asText(el.querySelector(isAtom ? "link" : "link")?.textContent);
-      const body = asText(el.querySelector(isAtom ? "summary" : "description")?.textContent).trim();
-      items.push({ mid: link || undefined, date, title: t, kind: "note", body: body || undefined });
-    });
-    return { title: title || "订阅源", owner, items };
-  }
-
-  private hostOf(url: string) {
-    try { return new URL(url).host; } catch { return url; }
-  }
-
-  /** 从拉取服务同步：把远端消息写进 TLT/feeds/<id>.md（按 mid 去重） */
-  /**
-   * 我订阅了哪些源。
-   * 以前靠服务端的 /pull（那是**全服务器共用的一张订阅表**，别人订的也会回来），
-   * 于是"订阅一个源却收到所有人发布的所有源"。现在以本地记录为准：
-   * settings.subs（显式订阅过的 URL）＋ 库里已有的远程源（老数据的迁移来源）。
-   */
-  mySubs(): string[] {
-    const fromSettings = this.settings.subs || [];
-    const fromFiles = this.feeds.map((f) => f.remote).filter((u): u is string => !!u);
-    const norm = (u: string) => {
-      try { const x = new URL(u); return `${x.origin}${x.pathname}?${decodeURIComponent(x.search.replace(/^\?/, ""))}`; }
-      catch { return u; }
-    };
-    const out: string[] = [];
-    [...fromSettings, ...fromFiles].forEach((u) => { if (u && !out.includes(norm(u))) out.push(norm(u)); });
-    return out;
-  }
-
-  /**
-   * 把"一个远端源的整份清单"落进本地 feeds/<id>.md（按 mid 去重、服务端没有的就删）。
-   * 订阅（首次）与同步（每次）都走这里，保证两条路径行为一致。
-   */
-  async applyRemoteFeed(feed: WireFeed & { url?: string }) {
-    let added = 0, updated = 0, removed = 0;
-      const items = feed.items ?? [];
-      // 注意：items 为空但 ok=true 是有意义的（发布者把源清空了），下面照样会走"删本地多余的"那一步
-      if (!feed.ok) return { added, updated, removed };
-      const title = asText(feed.title) || asText(feed.id) || "远程源";
-      const rawId = title;
-      const id = rawId.replace(/[\\/:*?"<>|]/g, "-");
-      // 远端源单独前缀，避免和本地同名源混在一起
-      const owner = asText(feed.owner) || "";
-      const url = asText(feed.url);
-      // 先按订阅地址找（发布者改了名字也不会多出一个源），找不到再用「远程-<名字>.md」
-      const known = this.feeds.find((x) => x.remote && url && x.remote === url);
-      const localId = known ? known.id : `远程-${id}`;
-      const path = known ? known.file : normalizePath(`${this.settings.feedsFolder}/远程-${id}.md`);
-      let file = this.asFile(this.app.vault.getAbstractFileByPath(path));
-      if (!file && known) {                 // 文件被挪走了：按标题那套兜底
-        file = this.asFile(this.app.vault.getAbstractFileByPath(normalizePath(`${this.settings.feedsFolder}/远程-${id}.md`)));
-      }
-      if (!file) {
-        await this.ensureFolder(this.settings.feedsFolder);
-        await this.createSafe(path,
-          `---\ntitle: ${title}\nremote: ${asText(feed.url)}${owner ? `\nowner: ${owner}` : ""}\nown: false\n---\n\n# ${title}\n\n`);
-        file = this.asFile(this.app.vault.getAbstractFileByPath(path));
-        if (!file) return;
-      }
-      const cur = file ? await this.app.vault.cachedRead(file) : "";
-      const alias = /^alias:\s*(.+)$/m.exec(cur)?.[1]?.trim() || "";
-      const header = file
-        ? `---\ntitle: ${title}\nremote: ${url}${owner ? `\nowner: ${owner}` : ""}${alias ? `\nalias: ${alias}` : ""}\nown: false\n---`
-        : "";
-      if (header) {
-        await this.app.vault.process(file, (text) => {
-          const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-          return `${header}\n\n${body.replace(/^\s+/, "")}`;
-        });
-      }
-      await this.app.vault.process(file, (text) => {
-        const lines = text.split(/\r?\n/);
-        for (const it of items) {
-          const mid = asText(it.mid) || `${localId}-${asText(it.date)}-${asText(it.title)}`;
-          const idx = lines.findIndex((l) => l.includes(`[mid:: ${mid}]`));
-          const stateField = it.state === "ended" ? " [state:: ended]" : "";
-          if (idx >= 0) {
-            if (it.state === "ended" && !lines[idx].includes("[state:: ended]")) {
-              lines[idx] = lines[idx] + stateField; updated++;
-            }
-            continue;
-          }
-          const head = `- ${asText(it.date)} ${asText(it.title)}` +
-            (it.kind && it.kind !== "note" ? ` [kind:: ${it.kind}]` : "") +
-            (it.place ? ` [place:: ${it.place}]` : "") +
-            (it.who?.length ? ` [who:: ${it.who.join(", ")}]` : "") +
-            (it.star ? ` [star:: true]` : "") +
-            (it.until ? ` [until:: ${it.until}]` : "") +
-            (it.ended ? ` [ended:: ${it.ended}]` : "") + stateField +
-            ` [mid:: ${mid}]`;
-          const body = it.body ? [`  > ${String(it.body).replace(/\n/g, "\n  > ")}`] : [];
-          lines.push(head, ...body);
-          added++;
-        }
-        // 删消息也要同步过来：服务端那份清单里没有的（本地带 [mid::] 的）就删掉。
-        // 没用 mid 的行是本地自己写的，不动它。
-        const serverKeys = new Set(items.map((it) => msgKeyOf(asText(it.date), asText(it.title), asText(it.kind) || "note")));
-        const keep: string[] = [];
-        for (let i = 0; i < lines.length; i++) {
-          const hasMid = /\[mid::\s*[^\]]+\]/.test(lines[i]);
-          const parsed = hasMid ? parseMsgLine(lines[i], localId, []) : null;
-          if (!parsed || serverKeys.has(msgKeyOf(parsed.date, parsed.title, parsed.kind))) { keep.push(lines[i]); continue; }
-          while (i + 1 < lines.length && /^\s{2,}>/.test(lines[i + 1])) i++;      // 连正文一起删
-          removed += 1;
-        }
-        return keep.join("\n");
-      });
-    return { added, updated, removed };
-  }
-
-  /**
-   * 同步订阅：**逐个直接抓每个源自己的地址**（不再经过一个统一的"拉取服务"）。
-   * onlyRemote 传了就只同步那一个（右栏「立即同步」）。
-   */
-  async syncSubscriptions(onlyRemote?: string) {
-    let mine = this.mySubs();
-    if (onlyRemote) mine = mine.filter((u) => u === onlyRemote);
-    const failed: string[] = [];
-    let added = 0, updated = 0, removed = 0;
-    for (const url of mine) {
-      try {
-        const remote = await this.fetchFeedRemote(url);
-        const r = await this.applyRemoteFeed({
-          url, ok: true, title: remote.title, owner: remote.owner,
-          items: remote.items, fetchedAt: new Date().toISOString(),
-        });
-        added += r.added; updated += r.updated; removed += r.removed;
-      } catch {
-        failed.push(url);
-      }
-    }
-    return { added, updated, removed, failed, at: new Date().toISOString() };
-  }
-
-  /** 兼容旧名字：内部就是同步订阅 */
-  async pullFromHub(_syncUrl?: string, onlyRemote?: string) {
-    return this.syncSubscriptions(onlyRemote);
   }
 
   /* ---------------- 派生 ---------------- */

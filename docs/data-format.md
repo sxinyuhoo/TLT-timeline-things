@@ -6,7 +6,6 @@
 TLT/
 ├─ tasks/<项目>.md      任务
 ├─ crew/<姓名>.md       人员
-├─ feeds/<源名>.md      消息源
 ├─ logs/<YYYY-MM>.md    记录（按月）
 ├─ ideas.md             随手记
 └─ tags.md              标签库
@@ -54,35 +53,6 @@ status: active
 ```
 
 饱和度 = 该周期未完成任务的占比合计 ÷ 产能。
-
-## 消息源 `TLT/feeds/<源名>.md`
-
-一行一条消息，`>` 缩进是正文。
-
-```markdown
----
-title: 部门通知
-owner: 示例同事
-mine: true          # 我发布的
-personal: false     # 个人草稿源标 true
-cadence: 每周 2-3 条
-remote: https://example.com/feed?id=dept   # 订阅来的源，记原始地址
----
-
-- 2026-10-22 周会改到周四 [kind:: ask] [place:: 三楼] [who:: [[示例同事]]] [why:: 避开例会] [tags:: 会议] [star:: true] [state:: live]
-  > 时间改成 10:00。
-```
-
-| 字段 | 含义 |
-| --- | --- |
-| `[kind:: ask\|event\|risk\|note]` | 性质（可选，现阶段界面不再让填） |
-| `[place:: 三楼]` | 地点 |
-| `[who:: [[甲]], [[乙]]]` | 人物 |
-| `[why:: …]` | 缘由 |
-| `[tags:: a, b]` | 标签 |
-| `[star:: true]` | 标重要 |
-| `[state:: ended]` | 已结束（订阅方会看到划掉） |
-| `[mid:: …]` | 订阅去重键，同步时写入 |
 
 ## 记录 `TLT/logs/<YYYY-MM>.md`
 
