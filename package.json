@@ -1,13 +1,13 @@
 {
   "name": "tlt-timeline-things",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Obsidian plugin: timeline-first task manager with schedule, calendar, project milestones, workload and a message center (plain Markdown)",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "node esbuild.config.mjs production",
-    "test": "node tools/check-css.mjs && node test/run.mjs && node test/render.mjs",
-    "test:all": "node tools/check-css.mjs && node test/run.mjs && node test/render.mjs && node test/mcp.mjs && node test/commands.mjs && node test/daily.mjs && node test/i18n.mjs",
+    "test": "node tools/check-css.mjs && node tools/check-inline-styles.mjs && node test/run.mjs && node test/render.mjs",
+    "test:all": "node tools/check-css.mjs && node tools/check-inline-styles.mjs && node test/run.mjs && node test/render.mjs && node test/mcp.mjs && node test/commands.mjs && node test/daily.mjs && node test/i18n.mjs",
     "preview": "node test/preview.mjs",
     "play": "node test/play.mjs",
     "serve": "cd test && python3 -m http.server 8799",
@@ -18,7 +18,6 @@
     "check:css": "node tools/check-css.mjs"
   },
   "devDependencies": {
-    "builtin-modules": "^4.0.0",
     "esbuild": "^0.24.0",
     "jsdom": "^30.1.3",
     "obsidian": "^1.7.2",

@@ -3,7 +3,7 @@ import { ItemView, WorkspaceLeaf, Notice, TFile } from "obsidian";
 import type TLTPlugin from "../main";
 import { Store, DEFAULT_SETTINGS, SORT_KEYS, DEFAULT_SORT, SORT_DEFAULT_DIR, akaUnits, fitAka } from "../store";
 import type { SortCfg, SortKey } from "../store";
-import type { Idea, Goal } from "../data";
+import type { Idea } from "../data";
 import {
   Task, Period, todayISO, addDays, noteGeneralText,
   hhmmToMin, minToHHMM, inPeriod, workloadBreakdown, staffWindowDays, D, parseIdeaText, ideaTags, ideaFilterTags, toggleMdCheckbox, floorToHalfHour, nowHalfHour, isPersonal, noteEntryText, taskState } from "../data";
@@ -663,11 +663,11 @@ export class WorkbenchView extends ItemView {
       // 外圈一圈细环表示完成度——数字退到 tooltip，行里只留名字与真正要紧的标记
       const doneCount = list.filter((t) => t.done).length;
       const av = el("span", "tlt-pav");
-      av.setCssProps({ "--tlt-sw": this.projColor(p), "--tlt-pct": pct + "%", width: avW + "px" });
+      av.setCssProps({ "--tlt-sw": this.projColor(p), "--tlt-pct": pct + "%" });
       const akaFull = this.store.projectAka(p) || "·";
       const akaShow = akaOf.get(p) || "·";
       const akaEl = el("b", "tlt-pav-k", akaShow);
-      akaEl.setCssProps({ "font-size": avFont(akaU.get(p) || 0) + "px" });
+      akaEl.setCssProps({ "--tlt-pafs": avFont(akaU.get(p) || 0) + "px" });
       av.appendChild(akaEl);
       av.title = (akaShow !== akaFull ? `${akaFull} · ` : "") + T("{p}% 完成（{d}/{n}）", { p: pct, d: doneCount, n: list.length });
       const nameEl = el("span", "tlt-pname", p);
@@ -726,7 +726,7 @@ export class WorkbenchView extends ItemView {
           card.dataset.archproj = f.path;
           const row = el("div", "tlt-prow");
           const avA = el("span", "tlt-pav arch");
-          avA.setCssProps({ width: avW + "px" });
+          card.setCssProps({ "--tlt-avw": avW + "px" });
           avA.appendChild(el("b", "tlt-pav-k", fitAka(this.store.projectAka(f.basename) || "·", 4.6)));
           row.append(avA, el("span", "tlt-pname", f.basename));
           const more = el("button", "tlt-pmore");

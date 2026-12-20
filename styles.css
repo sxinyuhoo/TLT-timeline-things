@@ -2567,7 +2567,7 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
   background: color-mix(in srgb, var(--tlt-sw) 15%, var(--tlt-bg2));
   border: 1px solid color-mix(in srgb, var(--tlt-sw) 32%, transparent);
 }
-.tlt-pav-k { font-size: 10px; font-weight: 700; color: var(--tlt-sw); letter-spacing: .02em; white-space: nowrap; }
+.tlt-pav-k { font-size: var(--tlt-pafs, 10px); font-weight: 700; color: var(--tlt-sw); letter-spacing: .02em; white-space: nowrap; }
 /* 完成度＝头像外圈的细环（conic + mask 挖空芯部）；数字退到 tooltip */
 .tlt-pav::after {
   content: ""; position: absolute; inset: -2px; border-radius: 11px; padding: 2px;
@@ -2579,7 +2579,7 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
   pointer-events: none;
 }
 .tlt-pav.arch { --tlt-sw: var(--tlt-ink4); --tlt-pct: 0%; opacity: .7; }
-.tlt-pav.arch .tlt-pav-k { font-size: 9px; }   /* 归档行小一号（这类静态样式走 CSS 类，别写行内） */
+.tlt-pav.arch { --tlt-pafs: 9px; }   /* 归档行小一号（这类静态样式走 CSS 类，别写行内） */
 .tlt-pname {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 12.5px; font-weight: 600; color: var(--tlt-ink2);

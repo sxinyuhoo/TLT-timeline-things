@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.11.1
+
+**修官方审核报的 Error（`obsidianmd/no-static-styles-assignment`，0.11.0 被打回的那条）；清掉审核列出的告警与无用代码；补一行内样式守卫，堵上门禁漏判的那一类**
+
+- **修**：`src/views/workbench.ts` 里头像的 `setCssProps({ "font-size": …, width: … })` 用了非自定义属性。官方审核的规则只允许 `setCssProps` 传 `--` 开头的自定义属性（值算出来的也不行），普通属性要写进 CSS 类。改法：字号走 `--tlt-pafs`、宽度回到 CSS 里已有的 `--tlt-avw`（`styles.css` 里 `.tlt-pav-k` / `.tlt-pav.arch` 跟着改），行为不变。
+- **新增守卫 `tools/check-inline-styles.mjs`**（已接进 `npm test` / `test:all` / CI）：扫 `setCssProps`/`setCssStyles` 的普通属性键、`el.style.x = "字面量"`、`style.setProperty("x", "字面量")`、`setAttribute("style", …)`。**这次门禁为什么没拦住**：npm 上的 `eslint-plugin-obsidianmd` 0.6.0 只认字面量值，而官方审核跑的那版连算出来的值也判 Error——本地全是 warning/0 error，官方直接判 Error。守卫不依赖那个插件的版本，按「非 `--` 键一律不许」来查。
+- **清**：审核列的未用导入/残留类型——`requestUrl`（main.ts、store.ts）、`stripFields`（store.ts）、`WireItem`、`PublishResult`（store.ts，消息中心残骸）、`Goal`（workbench.ts）。
+- **清**：`builtin-modules` 依赖（审核 Warning：建议换掉；仓库里根本没用到，直接删）。
+
+**测试**：CSS 结构检查 + 行内样式检查 + 全量 195 + run 17 / MCP 32 / commands 21 / daily 22 / i18n 6 全过。
+
 ## 0.11.0
 
 **消息中心整体移除（界面 / 数据 / 服务 / 文档，不留回退）；新增「目标」提醒与「年度盘点」；日历月视图换成「日程 / 概览」两个模式；左侧项目栏与新建任务弹窗重做；新增第 7 个 MCP 工具 `tlt_schedule`**

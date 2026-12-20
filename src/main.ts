@@ -1,5 +1,5 @@
 import {
-  App, Plugin, PluginSettingTab, Setting, WorkspaceLeaf, Notice, normalizePath, requestUrl, Platform,
+  App, Plugin, PluginSettingTab, Setting, WorkspaceLeaf, Notice, normalizePath, Platform,
   type SettingDefinition, type SettingDefinitionItem,
 } from "obsidian";
 import { Store, TLTSettings, DEFAULT_SETTINGS, pathsFromRoot, PATH_KEYS } from "./store";

@@ -2656,15 +2656,15 @@ await t("侧栏项目卡：选中＝完整名称（加大加粗）+ 描述；头
   assert.equal(desc.textContent.trim(), "这个项目用来演示任务与里程碑");
   const nameEl = card.querySelector(".tlt-pname");
   assert.equal(nameEl.textContent, "示例项目", "选中时名字应是完整名字（外层不许再套省略）");
-  // 头像框：整列统一宽度（行内给），字号按宽度分档；超长简称截断 + 全称进 tooltip
+  // 头像框：整列统一宽度（走 CSS 变量 --tlt-avw，官方审核不许给 setCssProps 传普通属性），字号按宽度分档；超长简称截断 + 全称进 tooltip
   const avs = [...document.querySelectorAll(".tlt-proj[data-proj] .tlt-pav")];
-  const widths = new Set(avs.map((a) => a.style.width));
+  const widths = new Set(avs.map((a) => a.closest(".tlt-proj").style.getPropertyValue("--tlt-avw")));
   assert.equal(widths.size, 1, `头像框宽度应整列统一，实际 ${[...widths].join(", ")}`);
-  const w = Number(String(avs[0].style.width).replace("px", ""));
+  const w = Number(String([...widths][0]).replace("px", ""));
   assert.ok(w >= 30 && w <= 66, `头像宽度应在 30–66 之间，实际 ${w}`);
   const av = card.querySelector(".tlt-pav");
   const k = av.querySelector(".tlt-pav-k");
-  assert.ok(k.style.fontSize, "关键词字号应由脚本按字数分档给");
+  assert.ok(k.style.getPropertyValue("--tlt-pafs"), "关键词字号应由脚本按字数分档给（--tlt-pafs）");
   assert.ok(k.textContent.endsWith("…"), `超长简称应截断，实际「${k.textContent}」`);
   assert.ok((av.getAttribute("title") || "").includes("超长简称示例文字"), "完整简称要留在 tooltip 里");
   // 没选中（也没描述）的项目不该多出描述这行

@@ -1,17 +1,11 @@
 import {
-  App, TAbstractFile, TFile, normalizePath, requestUrl } from "obsidian";
+  App, TAbstractFile, TFile, normalizePath } from "obsidian";
 import {
   Task, Staff, Idea, Period, Goal,
   parseTaskLine, parseStaff, parseLogMonth, parseIdeaLine, parseGoalLine, cleanGoalContent, upsertNoteEntry, setNoteGeneral,
-  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField, stripFields,
+  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField,
   todayISO, monthBounds, asText,
 } from "./data";
-
-interface WireItem {
-  mid?: string; date?: string; title?: string; kind?: string; place?: string;
-  who?: string[]; star?: boolean; state?: string; until?: string; ended?: string; body?: string;
-}
-interface PublishResult { ok?: boolean; count?: number; id?: string }
 
 export interface TLTSettings {
   /** TLT 的根目录；下面六个路径默认都在它下面，留空表示直接用库根目录 */
