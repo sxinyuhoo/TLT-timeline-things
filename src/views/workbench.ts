@@ -943,13 +943,13 @@ export class WorkbenchView extends ItemView {
           meta: `${t.st}–${t.en} · ${t.done ? T("已完成") : T("计划")}${t.wl ? " · " + t.wl + "%" : ""}`,
           done: t.done };
       });
-    const tEvents: { kind: "tevent"; id: string; item: Task; task: Task; title: string; a: number; b: number; meta: string; done: boolean; missed: boolean }[] = [];
+    const tEvents: { kind: "tevent"; id: string; item: Task; task?: Task; title: string; a: number; b: number; meta: string; done: boolean; missed: boolean }[] = [];
     const recs: { kind: "log"; id: string; item: Task; title: string; a: number; b: number; meta: string; done: boolean }[] = [];
     logs.forEach((l) => {
       const a = hhmmToMin(l.st) || DAY_FROM;
       const b = hhmmToMin(l.en) || a + 30;
       if (l.taskFile) {
-        // 挂任务的事件：按"文件+标题"找回任务；找不到就退化成一条普通记录（不报错、不丢内容）
+        // 挂任务的事件：按"文件 + 标题（+行号线索）"找回任务；找不到就退化成一条普通记录（不报错、不丢内容）
         const t = this.store.taskForEvent(l);
         if (t) {
           const missed = t.done && !!t.doneAt && t.doneAt > l.due;
@@ -957,6 +957,16 @@ export class WorkbenchView extends ItemView {
             kind: "tevent", id: l.id, item: l, task: t, title: l.title, a, b,
             meta: `${l.st}–${l.en} · ${t.done ? (missed ? T("未按期完成") : T("已完成")) : T("计划")}${t.project ? " · " + t.project : ""}`,
             done: t.done, missed,
+          });
+          return;
+        }
+        // 同名多条又认不出来：照样挂这条日程，标成"待认领"，点它时列出来让用户选（别掉成纯记录、更别乱认）
+        const cands = this.store.tasks.filter((x) => x.kind === "task" && x.file === l.taskFile && x.title === l.title);
+        if (cands.length) {
+          tEvents.push({
+            kind: "tevent", id: l.id, item: l, task: undefined, title: l.title, a, b,
+            meta: `${l.st}–${l.en} · ${T("同名 {n} 条待认领", { n: cands.length })}`,
+            done: false, missed: false,
           });
           return;
         }
@@ -972,7 +982,8 @@ export class WorkbenchView extends ItemView {
     all.forEach((x, i) => {
       const { lane, lanes } = lay[i];
       const blk = el("div", `tlt-blk ${x.kind === "tevent" ? "plan tevent" : x.kind}`
-        + (x.done ? " done" : "") + (x.kind === "tevent" && x.missed ? " missed" : ""));
+        + (x.done ? " done" : "") + (x.kind === "tevent" && x.missed ? " missed" : "")
+        + (x.kind === "tevent" && !x.task ? " amb" : ""));
       if (x.kind === "plan") blk.dataset.task = x.id; else blk.dataset.log = x.id;   // tevent 也是改那行记录
       blk.style.top = `${((x.a - DAY_FROM) / 60) * HOUR_PX}px`;
       blk.style.height = `${Math.max(26, ((x.b - x.a) / 60) * HOUR_PX)}px`;
@@ -2346,9 +2357,17 @@ export class WorkbenchView extends ItemView {
         st: l.st, en: l.en,
       };
       if (!l.taskFile) { recs.push({ kind: "log", ...base, done: false }); return; }   // 纯记录
-      // 挂任务的事件：按"文件 + 标题"找回任务（改过名找不到就退化成一条普通记录，不报错）
+      // 挂任务的事件：按"文件 + 标题（+行号线索）"找回任务（改过名找不到就退化成一条普通记录，不报错）
       const t = this.store.taskForEvent(l);
-      if (!t) { recs.push({ kind: "log", ...base, done: false }); return; }
+      if (!t) {
+        const cands = this.store.tasks.filter((x) => x.kind === "task" && x.file === l.taskFile && x.title === l.title);
+        if (cands.length) {       // 同名多条：标成"待认领"（虚线边），点它/右键都能列出来选
+          tEvents.push({ kind: "tevent", ...base, task: undefined, done: false, missed: false });
+          return;
+        }
+        recs.push({ kind: "log", ...base, done: false });
+        return;
+      }
       const doneDay = t.doneAt || "";
       tEvents.push({
         kind: "tevent", ...base, task: t, done: t.done,
@@ -2379,14 +2398,23 @@ export class WorkbenchView extends ItemView {
     new LogModal(this.app, this.store, b.item, () => this.refresh()).open();
   }
 
-  /** 同名多条任务时：列出候选（排在哪天 · 完成没 · 里程碑），点谁开谁 */
-  private sameTitlePicker(cands: Task[]) {
+  /** 同名多条任务时：列出候选（排在哪天 · 完成没 · 里程碑），点谁开谁；remember＝顺手把这条日程固定挂到它上 */
+  private sameTitlePicker(cands: Task[], log?: Task, remember = false) {
     const items = cands.map((t) => {
       const bits = [dayOfBlock(t) || T("没排日期"), t.done ? T("已完成") : T("未完成")];
       if (t.milestone) bits.push(t.milestone);
       return {
         label: `${bits.join(" · ")} · ${t.title}`,
-        onClick: () => new TaskModal(this.app, this.store, t, () => this.refresh()).open(),
+        onClick: () => { void (async () => {
+          new TaskModal(this.app, this.store, t, () => this.refresh()).open();
+          if (remember && log) {
+            const ok = await this.store.linkLogToTask(log, t);
+            if (ok) {
+              new Notice(T("已把这条日程固定挂到「{d} · {t}」", { d: dayOfBlock(t) || T("没排日期"), t: t.title }), 3500);
+              await this.refresh();
+            }
+          }
+        })(); },
       };
     });
     const anchor = this.contentEl.querySelector<HTMLElement>(".tlt-daygrid") ?? this.contentEl;
@@ -2520,7 +2548,7 @@ export class WorkbenchView extends ItemView {
       const lay = this.laneLayout(blocks.map((x) => ({ a: x.a, b: x.b })));
       blocks.forEach((x, i) => {
         const { lane, lanes } = lay[i];
-        const blk = el("div", `tlt-wblk ${x.kind}` + (x.done ? " done" : "") + (lanes > 1 ? " lane" : ""));
+        const blk = el("div", `tlt-wblk ${x.kind}` + (x.done ? " done" : "") + (x.kind === "tevent" && !x.task ? " amb" : "") + (lanes > 1 ? " lane" : ""));
         blk.dataset.task = x.kind === "plan" ? x.item.id : "";
         blk.dataset.log = x.kind === "log" ? x.item.id : "";
         blk.dataset.day = k;
@@ -3603,7 +3631,8 @@ export class WorkbenchView extends ItemView {
       if (task) {
         items.push({ label: T("打开任务"), onClick: () => new TaskModal(this.app, this.store, task, () => this.refresh()).open() });
       } else if (cands.length > 1) {
-        items.push({ label: T("打开任务（{n} 条同名）…", { n: cands.length }), onClick: () => this.sameTitlePicker(cands) });
+        items.push({ label: T("打开任务（{n} 条同名）…", { n: cands.length }), onClick: () => this.sameTitlePicker(cands, item) });
+        items.push({ label: T("固定挂到某条任务…（以后直开）"), onClick: () => this.sameTitlePicker(cands, item, true) });
       }
       items.push({ label: T("改日期 / 时间…"), onClick: () => this.openBlockWhen("tevent", item) });
       items.push({ label: T("删除这个日程块"), danger: true, onClick: () => {
@@ -3662,7 +3691,8 @@ export class WorkbenchView extends ItemView {
     // 方案C：排期＝往那天写一条**日程事件**（logs 里一行，带 [todo:: 任务文件]），
     // 任务行一个字节都不动——所以昨天排过的块还在昨天，今天再排就是"两个块"。
     await this.store.addLog(day, {
-      st: minToHHMM(start), en: minToHHMM(end), title: t.title, project: t.project, todo: t.file,
+      st: minToHHMM(start), en: minToHHMM(end), title: t.title, project: t.project,
+      todo: t.file + "#" + t.line,        // 行号＝同名多条时的认人线索（认的时候会核对标题，漂了还会就近找回）
     });
     this.scrollToMin = start;
     await this.refresh();

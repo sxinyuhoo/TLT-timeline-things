@@ -269,7 +269,7 @@ export class TLTPlugin extends Plugin {
   /** 加载出错时把原因写进插件目录，方便事后排查（用户只看到一句「加载失败」时尤其有用） */
   private async dumpLoadError(detail: string) {
     try {
-      const dir = this.manifest.dir ?? `.obsidian/plugins/${this.manifest.id}`;
+      const dir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;   // 配置目录可被改名，别写死 .obsidian
       await this.app.vault.adapter.write(
         `${dir}/load-error.log`,
         `v${this.manifest.version}  ${new Date().toISOString()}\n${detail}\n`,

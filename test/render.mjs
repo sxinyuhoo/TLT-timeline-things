@@ -1577,6 +1577,52 @@ await t("日程认领：同名多条按「同一天」挑——不许撞到已�
   await view.store.load();
 });
 
+await t("同名同日：认不出就标「待认领」（虚线块）；手动固定挂接写 [todo:: 路径#行号]，之后直开", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  const f = "TLT/tasks/同日同名.md";
+  // 同一天两条同名、时段都对不上 → 认不出
+  files[f] = `# 同日同名（测试）\n\n## 一期\n\n`
+    + `- [ ] 工作对齐 🛫 2026-12-21 📅 2026-12-21 [st:: 09:00] [en:: 10:00] [scope:: 工作]\n`
+    + `- [ ] 工作对齐 🛫 2026-12-21 📅 2026-12-21 [st:: 14:00] [en:: 15:00] [scope:: 工作]\n`;
+  files["TLT/logs/2026-12.md"] = `# 记录 2026-12\n\n## 2026-12-21\n\n- 11:00–12:00 工作对齐 [todo:: ${f}]\n`;
+  await view.store.load();
+  const store = view.store;
+  const ev = store.logs.find((l) => l.title === "工作对齐");
+  assert.equal(store.taskForEvent(ev), undefined, "同一天两条同名、时段也对不上 → 不许瞎认");
+  view.tab = "today"; view.calView = "d"; view.viewDate = "2026-12-21";
+  await view.render();
+  // 同一天这两条任务自己也会画成 plan 块，认「待认领」的要看 tevent 那块
+  const blk = [...view.contentEl.querySelectorAll(".tlt-blk.tevent")].find((b) => (b.textContent || "").includes("工作对齐"));
+  assert.ok(blk, "待认领的日程块要画出来");
+  assert.ok(blk.classList.contains("amb"), `块要带 amb 待认领标记：${blk.className}`);
+  assert.ok((blk.textContent || "").includes("待认领"), `块的元信息要写「待认领」：${blk.textContent}`);
+  // 右键 →「固定挂到某条任务…」→ 列出候选 → 选第二条
+  view.blockMenu("tevent", ev, { x: 6, y: 6 });
+  const btns = [...document.querySelectorAll(".tlt-menu .tlt-menu-i")];
+  const pin = btns.find((b) => (b.textContent || "").includes("固定挂到"));
+  assert.ok(pin, `菜单要有「固定挂到…」：${btns.map((b) => b.textContent).join(" | ")}`);
+  pin.click();
+  await new Promise((r) => window.setTimeout(r, 40));
+  const picks = [...document.querySelectorAll(".tlt-menu .tlt-menu-i")];
+  assert.equal(picks.length, 2, `应列出 2 条候选，实际 ${picks.length}`);
+  for (const p of picks) {
+    assert.ok((p.textContent || "").includes("2026-12-21") && (p.textContent || "").includes("未完成"), `候选要带日期与状态：${p.textContent}`);
+  }
+  const picked = store.tasks.filter((x) => x.title === "工作对齐")[1];
+  picks[1].click();
+  await new Promise((r) => window.setTimeout(r, 120));
+  const logText = files["TLT/logs/2026-12.md"];
+  assert.ok(logText.includes(`${f}#${picked.line}`), `固定挂接要写进行号线索（行 ${picked.line}）：${logText}`);
+  await store.load();
+  const ev2 = store.logs.find((l) => l.title === "工作对齐");
+  assert.equal(store.taskForEvent(ev2)?.id, picked.id, "线索写回后应直接认到选中的那条");
+  document.querySelectorAll(".tlt-menu, .tlt-modal, .modal-container").forEach((n) => n.closest(".modal-container")?.remove() ?? n.remove());
+  delete files[f]; delete files["TLT/logs/2026-12.md"];
+  await view.store.load();
+});
+
 await t("块里面名称优先：矮块收掉时间行；标题可换两行（CSS 断言）", async () => {
   const css = (await import("node:fs")).readFileSync("styles.css", "utf8");
   assert.ok(/\.tlt-blk-t,\s*\.tlt-wbt\s*\{[^}]*white-space:\s*normal/.test(css), "标题要能换行，不能 nowrap 一截了事");
@@ -3662,7 +3708,7 @@ await t("排进时间表（方案C）：写成日程事件、任务行一字不�
   await store.load();
   const ev1 = store.logs.find((l) => l.due === d1 && l.taskFile === "TLT/tasks/示例项目.md");
   assert.ok(ev1, `要写下第一天的事件（logs/${d1.slice(0, 7)}.md）：${store.logs.map((l) => l.title + "@" + l.due).join(" / ")}`);
-  assert.ok(/\[todo:: TLT\/tasks\/示例项目\.md\]/.test(files[`TLT/logs/${d1.slice(0, 7)}.md`] || ""), "事件行要带 [todo:: 任务文件]");
+  assert.ok(/\[todo:: TLT\/tasks\/示例项目\.md#\d+\]/.test(files[`TLT/logs/${d1.slice(0, 7)}.md`] || ""), "事件行要带 [todo:: 任务文件#行号]（同名多条靠行号认人）");
 
   // ② 再排到后天：两个事件并存，两个块都能看到（这就是"搬走"被修掉的地方）
   view.viewDate = d2;

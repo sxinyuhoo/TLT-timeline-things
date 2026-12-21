@@ -707,6 +707,9 @@ export const EN: Record<string, string> = {
   "已完成": "Done",
   "打开任务": "Open task",
   "打开任务（{n} 条同名）…": "Open task ({n} with the same name)…",
+  "同名 {n} 条待认领": "{n} same-named, not linked yet",
+  "固定挂到某条任务…（以后直开）": "Pin to one of them… (opens directly next time)",
+  "已把这条日程固定挂到「{d} · {t}」": "Pinned this entry to “{d} · {t}”",
   "没排日期": "No date",
 
   "人员": "People",

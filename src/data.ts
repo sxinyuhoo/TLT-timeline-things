@@ -132,6 +132,8 @@ export interface Task {
   steps: Step[];
   /** 这条"日程事件"挂在哪个任务文件上（日志行里的 [todo::]，见历程方案C）：只有日志行会有 */
   taskFile?: string;
+  /** 挂到任务文件里的第几行（`[todo:: 路径#行号]` 里那个行号线索）：同名多条时靠它认人，老数据没有就是 undefined */
+  taskLine?: number;
   /** 生命周期时间：创建 / 完成（写回文件，界面默认不显示） */
   created?: string;
   doneAt?: string;
@@ -167,6 +169,28 @@ export const asText = (v: unknown): string =>
   typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "";
 
 const FIELD_RE = /\[([a-zA-Z\u4e00-\u9fa5]+)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g;
+
+/**
+ * 解析 `[todo::]` 字段的值：`路径` 或 `路径#行号`。
+ * 行号是「这条日程挂在文件的第几行」的线索——同名多条（比如 3 条「工作对齐」）时靠它认人；
+ * 老数据只有路径，也照样能读（line 为 undefined）。
+ */
+export function parseLogTodo(raw?: string): { file?: string; line?: number } {
+  const v = (raw || "").replace(/^\[\[|\]\]$/g, "").trim();
+  if (!v) return {};
+  const m = /^(.+?)#(\d+)$/.exec(v);
+  if (m) return { file: m[1].trim(), line: parseInt(m[2], 10) };
+  return { file: v };
+}
+
+/** 写/改一条记录行上的 `[todo::]`：已有就替换，没有就加在行尾（正文 `  > ` 在下一行，不受影响） */
+export function setLogTodo(raw: string, value: string): string {
+  const wrapped = /\[\s*todo::\s*\[\[([^[\]]*)\]\]\s*\]/;
+  const plain = /\[\s*todo::\s*([^[\]]*?)\s*\]/;
+  if (wrapped.test(raw)) return raw.replace(wrapped, `[todo:: ${value}]`);
+  if (plain.test(raw)) return raw.replace(plain, `[todo:: ${value}]`);
+  return `${raw.trimEnd()} [todo:: ${value}]`;
+}
 
 export function fields(line: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -402,7 +426,8 @@ export function parseLogMonth(content: string, file: string): Task[] {
       title, done: false,
       note: body.length ? body.map((b) => b.replace(/^\s{2,}>\s?/, "")).join("\n").trim() : undefined,
       due: day, st: m[1], en: m[2],
-      taskFile: f["todo"] ? f["todo"].replace(/^\[\[|\]\]$/g, "").trim() || undefined : undefined,
+      taskFile: parseLogTodo(f["todo"]).file,
+      taskLine: parseLogTodo(f["todo"]).line,
       wl: 0, pw: "m", pri: 1,
       owners: links(f["who"] || ""),
       tags: (f["tags"] || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean),

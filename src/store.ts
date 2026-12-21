@@ -3,7 +3,8 @@ import {
 import {
   Task, Staff, Idea, Period, Goal,
   parseTaskLine, parseStaff, parseLogMonth, parseIdeaLine, parseGoalLine, cleanGoalContent, upsertNoteEntry, setNoteGeneral,
-  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField, stripFields,
+  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField, stripFields, fields,
+  parseLogTodo, setLogTodo,
   todayISO, monthBounds, asText,
 } from "./data";
 
@@ -983,17 +984,26 @@ export class Store {
       const file = await this.fileByPath(path);
       if (!file) continue;
       await this.app.vault.process(file, (data) => data.split(/\r?\n/).map((line) => {
-        if (!line.includes(`[todo:: ${t.file}]`)) return line;
+        const m0 = /^\s*[-*+]\s+/.test(line) ? line : "";            // 只看列表行
+        if (!m0 || parseLogTodo(fields(line)["todo"]).file !== t.file) return line;
         const m = /^(\s*[-*+]\s+(?:\d{2}:\d{2}\s*(?:[–-]|~)\s*\d{2}:\d{2}\s+)?)(.*)$/.exec(line);
         if (!m) return line;
         const cur = m[2].replace(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, "").trim();
         if (cur !== fromTitle) return line;    // 不是这条任务的事件——别动
-        const fields = (m[2].match(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g) || []).join(" ");
+        const fieldText = (m[2].match(/\[[^[\]]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g) || []).join(" ");
         n += 1;
-        return `${m[1]}${title}${fields ? " " + fields : ""}`;
+        return `${m[1]}${title}${fieldText ? " " + fieldText : ""}`;
       }).join("\n"));
     }
     return n;
+  }
+
+  /**
+   * 把一条日程记录**明确**挂到某条任务上：把 `[todo::]` 写成 `路径#行号`。
+   * 用户在同名多条里手动指定过之后，下次点这个块就能直接打开那一条（不用再猜）。
+   */
+  async linkLogToTask(log: Task, t: Task): Promise<boolean> {
+    return this.patchLine(log.file, log.line, (raw) => setLogTodo(raw, `${t.file}#${t.line}`), log.title);
   }
 
   /**
@@ -1009,6 +1019,15 @@ export class Store {
     const titled = same.filter((x) => x.title === log.title);
     if (titled.length === 1) return titled[0];
     if (titled.length > 1) {
+      // ① 行号线索优先（用户「固定挂到…」或排期时写下的 `[todo:: 路径#行号]`）：
+      //    行号对得上就用它；漂了就取离线索最近的一条
+      if (log.taskLine !== undefined) {
+        const exact = titled.find((x) => x.line === log.taskLine);
+        if (exact) return exact;
+        let near = titled[0];
+        for (const x of titled) if (Math.abs(x.line - log.taskLine) < Math.abs(near.line - log.taskLine)) near = x;
+        return near;
+      }
       const day = log.due || "";
       const dayOf = (x: Task) => x.plan || (x.done && x.doneAt ? x.doneAt : x.due || "");
       const byDay = day ? titled.filter((x) => dayOf(x) === day) : [];
@@ -1284,7 +1303,8 @@ export class Store {
     if (!file) return false;
     const month = dateISO.slice(0, 7);
     const sameFile = log.file.endsWith(`/${month}.md`);
-    const line = newLogLine({ st: log.st, en: log.en, title: log.title, project: log.project, body: log.note });
+    const todo = log.taskFile ? log.taskFile + (log.taskLine !== undefined ? "#" + log.taskLine : "") : undefined;
+    const line = newLogLine({ st: log.st, en: log.en, title: log.title, project: log.project, body: log.note, todo });
     if (sameFile) {
       let ok = false;
       await this.app.vault.process(file, (data) => {

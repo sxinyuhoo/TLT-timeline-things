@@ -2359,6 +2359,8 @@ body.is-mobile .modal.tlt-host .tlt-mact button { min-height: 40px; padding: 9px
 
 /* 日程事件（方案C：挂任务的块，存在 logs 里）——左边条跟 .plan 一样是实线；
    那天排了、但任务是在之后才完成的 → "未按期完成"用暖色点出来（文案在 meta 里） */
+.tlt-blk.tevent.amb { border-left-style: dashed; border-left-color: var(--tlt-ink4); }
+.tlt-wblk.tevent.amb { border-left-style: dashed; border-left-color: var(--tlt-ink4); }
 .tlt-blk.tevent.missed .tlt-blk-m,
 .tlt-wblk.tevent.missed .tlt-wbm { color: var(--tlt-hot); }
 .tlt-wblk.tevent.missed { border-left-style: solid; }
