@@ -1537,6 +1537,46 @@ await t("任务改名只动自己的日程事件行；同文件其他任务的�
   delete files["TLT/tasks/改名认领.md"]; delete files["TLT/tasks/只有一条.md"]; delete files["TLT/logs/2026-11.md"];
 });
 
+await t("日程认领：同名多条按「同一天」挑——不许撞到已完成的另一条；块的「打开任务」也要在（2026-12-20 报的 bug）", async () => {
+  document.body.empty();
+  const view = mount(WorkbenchView);
+  await view.onOpen();
+  const f = "TLT/tasks/同名日程.md";
+  files[f] = `# 同名日程（测试）\n\n## 一期\n\n`
+    + `- [x] 工作对齐 🛫 2026-12-03 📅 2026-12-03 [done:: 2026-12-03] [scope:: 工作]\n`
+    + `- [ ] 工作对齐 🛫 2026-12-21 📅 2026-12-21 [scope:: 工作]\n`;
+  files["TLT/logs/2026-12.md"] = `# 记录 2026-12\n\n## 2026-12-21\n\n- 13:30–17:00 工作对齐 [todo:: ${f}]\n`;
+  await view.store.load();
+  const store = view.store;
+  // ① store 层：按同一天认到 12-21 那条，而不是文件里第一条（已完成的 12-03）
+  const ev = store.logs.find((l) => l.title === "工作对齐");
+  assert.equal(store.taskForEvent(ev)?.due, "2026-12-21", "应按同一天认到 12-21 那条（不是已完成的 12-03）");
+  // ② 哪天都对不上就不认（不许瞎撞）
+  const ghost = { ...ev, due: "2026-12-15" };
+  assert.equal(store.taskForEvent(ghost), undefined, "哪天都对不上时不许瞎认");
+  // ③ 画在 12-21 的块不能是「已完成」的那种样子，点开应是那一天的活
+  view.tab = "today"; view.calView = "d"; view.viewDate = "2026-12-21";
+  await view.render();
+  const blk = [...view.contentEl.querySelectorAll(".tlt-blk")].find((b) => (b.textContent || "").includes("工作对齐"));
+  assert.ok(blk, "12-21 那天应把这个块画出来");
+  assert.ok(!blk.classList.contains("done"), "块应指向那条未完成的活（修前会认成已完成的 12-03）");
+  blk.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 80));
+  const modal = document.querySelector(".tlt-modal");            // 桩件里 contentEl 不额外带 modal-content
+  assert.ok(modal, "点块应打开任务详情");
+  const text = modal.textContent || "";
+  assert.ok(text.includes("2026-12-21"), `弹窗应是 12-21 那条：${text.slice(0, 140)}`);
+  assert.ok(!text.includes("2026-12-03"), "不许是另一条同名任务");
+  document.querySelectorAll(".tlt-modal, .modal-container").forEach((n) => n.closest(".modal-container")?.remove() ?? n.remove());
+  // ④ 右键菜单里「打开任务」还在（用户报过：这个选项没了）
+  view.blockMenu("tevent", ev, { x: 8, y: 8 });
+  const menuBtns = [...document.querySelectorAll(".tlt-menu .tlt-menu-i")].map((b) => b.textContent || "");
+  assert.ok(menuBtns.some((t) => t.includes("打开任务")), `同名多条时也要有「打开任务」：${menuBtns.join(" | ")}`);
+  document.querySelectorAll(".tlt-menu").forEach((n) => n.remove());
+  delete files[f]; delete files["TLT/logs/2026-12.md"];
+  await view.store.load();
+});
+
 await t("块里面名称优先：矮块收掉时间行；标题可换两行（CSS 断言）", async () => {
   const css = (await import("node:fs")).readFileSync("styles.css", "utf8");
   assert.ok(/\.tlt-blk-t,\s*\.tlt-wbt\s*\{[^}]*white-space:\s*normal/.test(css), "标题要能换行，不能 nowrap 一截了事");

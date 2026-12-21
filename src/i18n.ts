@@ -705,6 +705,10 @@ export const EN: Record<string, string> = {
   "里程碑": "Milestones",
   "开展中": "In progress",
   "已完成": "Done",
+  "打开任务": "Open task",
+  "打开任务（{n} 条同名）…": "Open task ({n} with the same name)…",
+  "没排日期": "No date",
+
   "人员": "People",
   "随手画": "Sketch",
   "时间线工作台": "Timeline workbench",

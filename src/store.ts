@@ -997,14 +997,29 @@ export class Store {
   }
 
   /**
-   * 一条日程事件到底挂在哪条任务上：**先按"文件 + 标题"精确认领**。
-   * 标题对不上时，只有该文件里**只有一条任务**才敢兜底——文件里有多条任务时瞎猜，
-   * 会把 B 的事件当成 A 的（同样的坑，2026-12-11 一起修）。
+   * 一条日程事件到底挂在哪条任务上。
+   * 标题同名多条（比如一个文件里有 3 条「工作对齐」）时，按证据挑：**先看同一天**
+   * （块画在哪天＝任务的 plan／完成日／截止日，"和日历块一个口径"），再看时段一致；
+   * 都挑不出来就**不认**——当普通记录显示，也绝不默认撞第一条（点开会开到别人身上、
+   * 勾子项勾到别人家）。标题对不上时，只有该文件里只有一条任务才敢兜底。
    */
   taskForEvent(log: Task): Task | undefined {
     if (!log.taskFile) return undefined;
     const same = this.tasks.filter((x) => x.kind === "task" && x.file === log.taskFile);
-    return same.find((x) => x.title === log.title) ?? (same.length === 1 ? same[0] : undefined);
+    const titled = same.filter((x) => x.title === log.title);
+    if (titled.length === 1) return titled[0];
+    if (titled.length > 1) {
+      const day = log.due || "";
+      const dayOf = (x: Task) => x.plan || (x.done && x.doneAt ? x.doneAt : x.due || "");
+      const byDay = day ? titled.filter((x) => dayOf(x) === day) : [];
+      if (byDay.length === 1) return byDay[0];
+      if (byDay.length > 1) {
+        const byTime = byDay.filter((x) => !!x.st && x.st === log.st && (x.en || "") === (log.en || ""));
+        if (byTime.length === 1) return byTime[0];
+      }
+      return undefined;   // 同名多条又认不出是哪一条：别猜
+    }
+    return same.length === 1 ? same[0] : undefined;
   }
 
   /** 把一条任务（连同缩进步骤）搬到另一个项目/里程碑下 */

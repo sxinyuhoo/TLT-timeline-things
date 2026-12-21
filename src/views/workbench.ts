@@ -2369,9 +2369,28 @@ export class WorkbenchView extends ItemView {
 
   /** 打开一块日程对应的详情 */
   private openBlock(b: CalBlock) {
-    if (b.kind === "plan") new TaskModal(this.app, this.store, b.item, () => this.refresh()).open();
-    else if (b.kind === "tevent" && b.task) new TaskModal(this.app, this.store, b.task, () => this.refresh()).open();
-    else new LogModal(this.app, this.store, b.item, () => this.refresh()).open();
+    if (b.kind === "plan") { new TaskModal(this.app, this.store, b.item, () => this.refresh()).open(); return; }
+    if (b.kind === "tevent") {
+      if (b.task) { new TaskModal(this.app, this.store, b.task, () => this.refresh()).open(); return; }
+      // 认不出是哪条任务（同名多条）：列出来让用户自己点，别掉进"编辑记录"、更别开到别人身上
+      const cands = this.store.tasks.filter((x) => x.kind === "task" && x.file === b.item.taskFile && x.title === b.item.title);
+      if (cands.length) { this.sameTitlePicker(cands); return; }
+    }
+    new LogModal(this.app, this.store, b.item, () => this.refresh()).open();
+  }
+
+  /** 同名多条任务时：列出候选（排在哪天 · 完成没 · 里程碑），点谁开谁 */
+  private sameTitlePicker(cands: Task[]) {
+    const items = cands.map((t) => {
+      const bits = [dayOfBlock(t) || T("没排日期"), t.done ? T("已完成") : T("未完成")];
+      if (t.milestone) bits.push(t.milestone);
+      return {
+        label: `${bits.join(" · ")} · ${t.title}`,
+        onClick: () => new TaskModal(this.app, this.store, t, () => this.refresh()).open(),
+      };
+    });
+    const anchor = this.contentEl.querySelector<HTMLElement>(".tlt-daygrid") ?? this.contentEl;
+    popMenu(anchor, items, "left");
   }
 
   /** 日历顶部的档位切换 + 导航标签 */
@@ -3578,11 +3597,14 @@ export class WorkbenchView extends ItemView {
       } });
     } else if (kind === "tevent") {
       // 挂在任务上的日程事件（方案C 存在 logs 里）：打开任务 / 改日期时间 / 写这一天的工作记录 / 删掉这个块
-      // 认人同样别撞同名：精确同名唯一才对得上；同名多条时不显示「打开任务」，免得开到别人的任务上
-      const sames = this.store.tasks.filter((x) => x.file === item.taskFile && x.title === item.title);
-      const sameFile = this.store.tasks.filter((x) => x.file === item.taskFile);
-      const task = sames.length === 1 ? sames[0] : (sames.length === 0 && sameFile.length === 1 ? sameFile[0] : undefined);
-      if (task) items.push({ label: T("打开任务"), onClick: () => new TaskModal(this.app, this.store, task, () => this.refresh()).open() });
+      // 认人走 taskForEvent（同名多条按"同一天 → 同时段"挑）；挑不出来时给一份清单让用户自己点，别默认撞第一条
+      const task = this.store.taskForEvent(item);
+      const cands = this.store.tasks.filter((x) => x.kind === "task" && x.file === item.taskFile && x.title === item.title);
+      if (task) {
+        items.push({ label: T("打开任务"), onClick: () => new TaskModal(this.app, this.store, task, () => this.refresh()).open() });
+      } else if (cands.length > 1) {
+        items.push({ label: T("打开任务（{n} 条同名）…", { n: cands.length }), onClick: () => this.sameTitlePicker(cands) });
+      }
       items.push({ label: T("改日期 / 时间…"), onClick: () => this.openBlockWhen("tevent", item) });
       items.push({ label: T("删除这个日程块"), danger: true, onClick: () => {
         const day = item.due || this.viewDate;
