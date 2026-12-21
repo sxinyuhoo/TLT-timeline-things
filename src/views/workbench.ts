@@ -3578,8 +3578,10 @@ export class WorkbenchView extends ItemView {
       } });
     } else if (kind === "tevent") {
       // 挂在任务上的日程事件（方案C 存在 logs 里）：打开任务 / 改日期时间 / 写这一天的工作记录 / 删掉这个块
-      const task = this.store.tasks.find((x) => x.file === item.taskFile && x.title === item.title)
-        ?? this.store.tasks.find((x) => x.file === item.taskFile);
+      // 认人同样别撞同名：精确同名唯一才对得上；同名多条时不显示「打开任务」，免得开到别人的任务上
+      const sames = this.store.tasks.filter((x) => x.file === item.taskFile && x.title === item.title);
+      const sameFile = this.store.tasks.filter((x) => x.file === item.taskFile);
+      const task = sames.length === 1 ? sames[0] : (sames.length === 0 && sameFile.length === 1 ? sameFile[0] : undefined);
       if (task) items.push({ label: T("打开任务"), onClick: () => new TaskModal(this.app, this.store, task, () => this.refresh()).open() });
       items.push({ label: T("改日期 / 时间…"), onClick: () => this.openBlockWhen("tevent", item) });
       items.push({ label: T("删除这个日程块"), danger: true, onClick: () => {

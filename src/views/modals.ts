@@ -734,7 +734,9 @@ export class TaskModal extends TltModal {
   /** 子项动过之后：重新读盘拿最新的 steps，再重画这一层（不重读会看不到刚加的那条） */
   private async refreshSteps(keepFocus = false) {
     await this.store.load();
-    const fresh = this.store.tasks.find((x) => x.file === this.task.file && x.title === this.task.title);
+    // 认人靠 id（`file#行号`）——**不能靠标题**：两条同名任务（比如都叫「工作对齐」）时，
+    // 按标题 find 会撞到第一条，界面上就变成"勾了别人家的子项"（写盘其实是对的，重开又正常）。
+    const fresh = this.store.taskByIdentity(this.task.id, this.task.file, this.task.title);
     if (fresh) this.task = fresh;
     this.contentEl.empty();
     void this.onOpen();

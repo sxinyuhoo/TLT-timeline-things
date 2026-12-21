@@ -1927,6 +1927,53 @@ await t("任务详情：子项多了也不会把「保存」挤出去（弹窗�
   delete files["TLT/tasks/子项很多.md"];
 });
 
+await t("任务详情：同名两条任务，勾第 2 条的子项后，弹窗里仍是第 2 条（不跳去第 1 条）", async () => {
+  document.body.empty();
+  const f = "TLT/tasks/同名任务.md";
+  files[f] = `# 同名任务（测试）\n\n## 一期\n\n- [ ] 工作对齐 📅 ${D} [scope:: 工作]\n  - [ ] 甲的子项\n- [ ] 工作对齐 📅 ${D} [scope:: 工作]\n  - [ ] 乙的子项\n`;
+  await store.load();
+  const both = store.tasks.filter((x) => x.title === "工作对齐");
+  assert.equal(both.length, 2, `夹具要两条同名任务，实际 ${both.length}`);
+  assert.notEqual(both[0].id, both[1].id, "两条任务的 id 不能相同");
+  const m = new TaskModal(app, store, both[1], () => {});
+  m.open();
+  await new Promise((r) => window.setTimeout(r, 60));
+  const rows = [...m.contentEl.querySelectorAll(".tlt-step")];
+  assert.equal(rows.length, 1, `弹窗里应只有第 2 条的 1 个子项，实际 ${rows.length}`);
+  assert.ok(rows[0].textContent.includes("乙的子项"), `打开时该显示第 2 条的子项：${rows[0].textContent}`);
+  const cb = rows[0].querySelector(".tlt-scb");
+  assert.ok(cb, "子项行要有勾选框");
+  cb.onclick();                                        // 勾上（走 setStepDone + refreshSteps）
+  await new Promise((r) => window.setTimeout(r, 150));
+  const after = [...m.contentEl.querySelectorAll(".tlt-step")];
+  assert.equal(after.length, 1, "刷新后还应只有 1 个子项（修前这里会变成 0 条——撞到别条任务的子项）");
+  assert.ok(after[0].textContent.includes("乙的子项"), `刷新后不许换人：${after[0].textContent}`);
+  assert.ok(after[0].querySelector(".tlt-scb")?.classList.contains("on"), "勾选状态要在界面上显示出来");
+  assert.ok(!/- \[x\] 甲的子项/.test(files[f]), "第 1 条的子项不许被动到");
+  assert.ok(/- \[x\] 乙的子项/.test(files[f]), `第 2 条的子项要真被勾上：${files[f]}`);
+  m.close();
+  delete files[f];
+  await store.load();
+});
+
+await t("写盘认行：行号过期也按完整标题 + 就近找回（「工作对齐 2」这类近名不许被误选）", async () => {
+  document.body.empty();
+  const f = "TLT/tasks/近名任务.md";
+  files[f] = `# 近名任务（测试）\n\n## 一期\n\n- [ ] 工作对齐 2 📅 ${D}\n  - [ ] 近名的子项\n- [ ] 工作对齐 📅 ${D}\n  - [ ] 真身的子项\n`;
+  await store.load();
+  const t1 = store.tasks.find((x) => x.title === "工作对齐");
+  const t2 = store.tasks.find((x) => x.title === "工作对齐 2");
+  assert.ok(t1 && t2, `夹具两条都要解析出来：${store.tasks.map((x) => x.title)}`);
+  // 模拟行号过期（漂到远处）：还应找回「工作对齐」自己那一行，不能 substring 撞上「工作对齐 2」
+  const stale = { ...t1, line: t1.line + 30 };
+  const ok = await store.setStepDone(stale, 0, true);
+  assert.ok(ok, "行号过期也应写成功");
+  assert.ok(/- \[x\] 真身的子项/.test(files[f]), `应勾到「工作对齐」的子项：${files[f]}`);
+  assert.ok(!/- \[x\] 近名的子项/.test(files[f]), "不许勾到「工作对齐 2」的子项");
+  delete files[f];
+  await store.load();
+});
+
 await t("项目改名：描述不许丢（没 H1 的项目也不许破坏 frontmatter；索引没跟上也能读到描述）", async () => {
   document.body.empty();
   const keep = { ...app.metadataCache };

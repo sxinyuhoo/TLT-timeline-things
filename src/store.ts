@@ -3,9 +3,35 @@ import {
 import {
   Task, Staff, Idea, Period, Goal,
   parseTaskLine, parseStaff, parseLogMonth, parseIdeaLine, parseGoalLine, cleanGoalContent, upsertNoteEntry, setNoteGeneral,
-  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField,
+  newTaskLine, newLogLine, newGoalLine, toggleTaskLine, setTaskDue, setTaskField, stripFields,
   todayISO, monthBounds, asText,
 } from "./data";
+
+const isTaskLineRe = (l?: string) => /^\s*[-*+]\s+\[[ xX]\]/.test(l || "");
+
+/** 这一行的「标题」是什么（任务行、日程记录行都算；判断不出来返回 undefined） */
+function lineTitleAt(line: string): string | undefined {
+  const t = /^(\s*)([-*+])\s+\[(.)\]\s+(.*)$/.exec(line);
+  if (t) return parseTaskLine(line, { file: "", line: 0, project: "" })?.title;
+  const c = /^\s*[-*+]\s+(?:(\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2})\s+)?(.+)$/.exec(line);
+  if (c) return stripFields(c[3]).trim() || undefined;
+  return undefined;
+}
+
+/**
+ * 行号过期时的找回：**完整标题**精确匹配，别用 `includes` 撞到同名/近名（「工作对齐」和「工作对齐 2」是两条）。
+ * 同名多条时取离旧行号最近的——宁可按近的猜，也不拿远处的同名顶包；找不到返回 -1（调用方应放弃这次写入）。
+ */
+function findLineByTitle(lines: string[], line: number, title: string): number {
+  if (line >= 0 && line < lines.length && lineTitleAt(lines[line]) === title) return line;
+  const cands: number[] = [];
+  for (let i = 0; i < lines.length; i++) if (lineTitleAt(lines[i]) === title) cands.push(i);
+  if (!cands.length) return -1;
+  if (cands.length === 1) return cands[0];
+  let best = cands[0];
+  for (const c of cands) if (Math.abs(c - line) < Math.abs(best - line)) best = c;
+  return best;
+}
 
 export interface TLTSettings {
   /** TLT 的根目录；下面六个路径默认都在它下面，留空表示直接用库根目录 */
@@ -712,6 +738,17 @@ export class Store {
     return this.asFile(this.app.vault.getAbstractFileByPath(normalizePath(path)));
   }
 
+  /**
+   * 按 id（`file#行号`）取任务；行号漂了就只认**唯一同名**。
+   * 同名多条且 id 对不上时返回 undefined——宁可这次不刷新，也不能把同名另一条的子项顶到界面上。
+   */
+  taskByIdentity(id: string, file: string, title: string): Task | undefined {
+    const byId = this.tasks.find((t) => t.id === id);
+    if (byId) return byId;
+    const same = this.tasks.filter((t) => t.file === file && t.title === title);
+    return same.length === 1 ? same[0] : undefined;
+  }
+
   /** 只改目标那一行，不重写整个文件 */
   /**
    * 改某一行。**行号可能会漂**（同一文件里别处增删过行，比如刚在别处加了子项），
@@ -724,14 +761,14 @@ export class Store {
     let ok = false;
     await this.app.vault.process(file, (data) => {
       const lines = data.split(/\r?\n/);
-      const isTask = (l?: string) => /^\s*[-*+]\s+\[[ xX]\]/.test(l || "");
       const onLine = lines[lineNo];
       let i = lineNo;
-      const wrong = !onLine || title ? !isTask(onLine) || !onLine.includes(title) : !isTask(onLine);
+      const wrong = title
+        ? !isTaskLineRe(onLine) || lineTitleAt(onLine) !== title
+        : !isTaskLineRe(onLine);
       if (wrong) {
-        const byTitle = title ? lines.findIndex((l) => isTask(l) && l.includes(title)) : -1;
-        i = byTitle >= 0 ? byTitle : -1;
-        if (i < 0 && !title && isTask(onLine)) i = lineNo;
+        i = title ? findLineByTitle(lines, lineNo, title) : -1;
+        if (i < 0 && !title && isTaskLineRe(onLine)) i = lineNo;
       }
       if (i < 0 || i >= lines.length) {
         console.warn("TLT: 找不到要改的那一行，这次跳过", path, lineNo, title || "");
@@ -751,8 +788,8 @@ export class Store {
     await this.app.vault.process(file, (data) => {
       const lines = data.split(/\r?\n/);
       let start = line;
-      if (!/^\s*[-*+]\s+\[[ xX]\]/.test(lines[start] || "")) {
-        start = title ? lines.findIndex((l) => /^\s*[-*+]\s+\[[ xX]\]/.test(l) && l.includes(title)) : -1;
+      if (!isTaskLineRe(lines[start]) || (title && lineTitleAt(lines[start] || "") !== title)) {
+        start = title ? findLineByTitle(lines, line, title) : -1;
         if (start < 0) return data;
       }
       let end = start + 1;
@@ -766,10 +803,9 @@ export class Store {
 
   /* ---------------- 子项（两格缩进的 checklist，只有内容与完成态） ---------------- */
 
-  /** 在项目文件里定位某个任务行（行号可能过期，按标题兜底一次） */
+  /** 在项目文件里定位某个任务行（行号可能过期：按**完整标题**找回，同名多条取最近的一条） */
   private findTaskLine(lines: string[], t: Task): number {
-    if (t.line >= 0 && t.line < lines.length && lines[t.line]?.includes(t.title)) return t.line;
-    return lines.findIndex((l) => /^\s*[-*+]\s+\[[ xX]\]/.test(l) && l.includes(t.title));
+    return findLineByTitle(lines, t.line, t.title);
   }
 
   /** 任务行下面那串缩进 checklist 的范围 [start, end) */
@@ -853,8 +889,8 @@ export class Store {
     await this.app.vault.process(file, (data) => {
       const lines = data.split(/\r?\n/);
       let start = t.line;
-      if (!/^\s*[-*+]\s+\[[ xX]\]/.test(lines[start] || "")) {
-        start = lines.findIndex((l) => /^\s*[-*+]\s+\[[ xX]\]/.test(l) && l.includes(t.title));
+      if (!isTaskLineRe(lines[start]) || lineTitleAt(lines[start] || "") !== t.title) {
+        start = findLineByTitle(lines, t.line, t.title);
         if (start < 0) return data;
       }
       let end = start + 1;
@@ -1145,9 +1181,8 @@ export class Store {
   private locateBlock(lines: string[], t: { line: number; title: string }): { start: number; end: number; noteAt: number[] } | null {
     const isItem = (l?: string) => /^\s*[-*+]\s+/.test(l || "");
     let start = t.line >= 0 && lines[t.line] && isItem(lines[t.line]) ? t.line : -1;
-    if (start < 0 || !lines[start].includes(t.title)) {
-      const byTitle = lines.findIndex((l) => isItem(l) && l.includes(t.title));
-      start = byTitle;
+    if (start < 0 || lineTitleAt(lines[start] || "") !== t.title) {
+      start = findLineByTitle(lines, t.line, t.title);
     }
     if (start < 0) return null;
     let end = start + 1;
