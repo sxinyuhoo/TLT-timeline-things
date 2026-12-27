@@ -1632,6 +1632,20 @@ await t("手机档月视图：月历下面要列「这天有什么」，点格�
   assert.equal(dots.filter((d) => d.classList.contains("pend")).length, 2, "没做的应是空心块");
   assert.equal(cell21.querySelectorAll(".tlt-mlist").length, 0, "手机档格子里不画文字行（内容在下面清单）");
   assert.ok(view.contentEl.querySelector(".tlt-mdots-lg"), "手机档要有色块图例（已完成/未完成）");
+  // 超过 6 条：只画 6 块 + 一个省略号（不能画成第 7 个色块，也不许撑破格子）
+  files["TLT/tasks/挤爆.md"] = `# 挤爆\n\n## 一期\n\n`
+    + Array.from({ length: 9 }, (_, i) => `- [${i % 2 ? "x" : " "}] 挤${i + 1} 📅 2026-12-25 [st:: ${String(8 + i).padStart(2, "0")}:00] [en:: ${String(9 + i).padStart(2, "0")}:00] [plan:: 2026-12-25]${i % 2 ? " [done:: 2026-12-25]" : ""}`).join("\n") + "\n";
+  await view.store.load();
+  await view.render();
+  const cell25 = [...view.contentEl.querySelectorAll(".tlt-mcell")].find((c) => c.dataset.day === "2026-12-25");
+  assert.ok(cell25, "找不到 12-25 的格子");
+  assert.equal(cell25.querySelectorAll(".tlt-mdot").length, 5, `9 条只画 5 个色块，实际 ${cell25.querySelectorAll(".tlt-mdot").length}`);
+  assert.ok(cell25.querySelector(".tlt-mdots-more"), "超过 5 条要有省略号");
+  assert.equal(cell25.querySelector(".tlt-mdc")?.textContent, "9", "角上数字要是总条数");
+  const dots25 = cell25.querySelector(".tlt-mdots");
+  assert.ok(dots25.scrollHeight <= dots25.clientHeight + 1, "色块不许被裁（格子放不下的行会吃掉内容）");
+  delete files["TLT/tasks/挤爆.md"];
+  await view.store.load();
   // 色块的颜色令牌是「颜色本身」：写成 hsl(var(--hue)) 会算不出颜色 → 透明不可见（已踩过）
   const css2 = (await import("node:fs")).readFileSync("styles.css", "utf8");
   assert.ok(/\.tlt-mdot\s*\{[^}]*background:\s*var\(--hue/.test(css2), "色块要用 var(--hue) 直接当颜色");

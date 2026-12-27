@@ -2722,13 +2722,14 @@ export class WorkbenchView extends ItemView {
       if (phoneCell) {
         // 色块＝那天的每一条：实心＝已完成，空心＝未完成（颜色跟项目走，和桌面端的色条同一个语言）
         const dots = el("div", "tlt-mdots");
-        blocks.slice(0, 6).forEach((b) => {
+        blocks.slice(0, 5).forEach((b) => {
           const dot = el("i", "tlt-mdot" + (b.done ? " done" : " pend"));
           dot.setCssProps({ "--hue": this.hueFor(b.item.id, new Set<string>()) });
           dot.title = `${b.title}${b.done ? "（已完成）" : ""}`;
           dots.appendChild(dot);
         });
-        if (blocks.length > 6) dots.appendChild(el("i", "tlt-mdot more"));
+        // 5 块 + 省略号正好排满两行（格子 47px 宽、内容区约 39px）；再多就靠角上的总数说话
+        if (blocks.length > 5) dots.appendChild(el("b", "tlt-mdots-more", "…"));
         cell.appendChild(dots);
         grid.appendChild(cell);
         return;
