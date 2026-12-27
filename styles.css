@@ -1859,6 +1859,17 @@ body.tlt-light .tlt-root .tlt-card:hover { box-shadow: 0 4px 14px rgba(28, 34, 5
 .tlt-mcell.today .tlt-mdnum span:first-child { color: var(--tlt-acc-ink); font-weight: 600; }
 .tlt-mdc { font-size: 8px; color: var(--tlt-ink5); }
 .tlt-mlist { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; }
+/* 手机档月视图：格子只留日期与条数，内容在下面的「这天有什么」清单里 */
+.tlt-daylist { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--tlt-line);
+  display: flex; flex-direction: column; gap: 2px; }
+.tlt-daylist-h { display: flex; align-items: center; gap: 8px; padding: 0 2px 6px; }
+.tlt-daylist-h b { font-size: 12.5px; color: var(--tlt-ink); font-variant-numeric: tabular-nums; }
+.tlt-daylist-n { font-size: 10.5px; color: var(--tlt-ink4); font-variant-numeric: tabular-nums; }
+.tlt-daylist-h .tlt-icobtn { margin-left: auto; }
+.tlt-daylist-empty { padding: 6px 2px 10px; }
+.tlt-daylist .tlt-mrow { min-height: 30px; padding: 6px 8px 6px 9px; }
+.tlt-daylist .tlt-mrt { font-size: 9.5px; }
+.tlt-daylist .tlt-mrn { font-size: 12.5px; }
 .tlt-mrow, .tlt-mmore { flex: none; }        /* 行不跟着压缩，宁可整体换行高 */
 .tlt-mrow { display: flex; gap: 4px; align-items: baseline; font-size: 10.5px; min-height: 20px; padding: 3px 4px 3px 5px; min-width: 0;
   border-radius: 5px; border-left: 2.5px solid var(--hue, #5B6CFF);
@@ -1986,6 +1997,8 @@ body.theme-light .tlt-ycell.l3, body.tlt-light .tlt-ycell.l3 { background: rgba(
 .tlt-drawer .tlt-side, .tlt-drawer .tlt-msgs { width: auto; flex: 1; border: 0; background: transparent; }
 /* 抽屉里不再重复"收起项目栏"这类按钮 */
 .tlt-side.in-drawer .tlt-fold, .tlt-msgs.in-drawer .tlt-expand-btn { display: none; }
+/* 抽屉里不需要「收起项目栏」：抽屉用右上角的 × 关（那个按钮在抽屉里点了也没有可见效果） */
+.tlt-side.in-drawer .tlt-fold-btn { display: none; }
 
 /* ---- 手机档：顶栏只留必要按钮 + 主区两行式 ---- */
 .tlt-root .tlt-phone-only { display: none; }
@@ -2011,7 +2024,7 @@ body.theme-light .tlt-ycell.l3, body.tlt-light .tlt-ycell.l3 { background: rgba(
 
 /* 月历：手机档只显示"日期 + 条数"，细节进日视图看 */
 .tlt-root[data-tier="phone"] .tlt-mlist { display: none; }
-.tlt-root[data-tier="phone"] .tlt-mcell { min-height: 64px; }
+.tlt-root[data-tier="phone"] .tlt-mcell { min-height: 44px; padding: 3px 4px; }
 .tlt-root[data-tier="phone"] .tlt-mgrid { gap: 3px; }
 
 /* 人员卡：跟着档位单列（以前是按窗口宽度，现在按容器宽度） */

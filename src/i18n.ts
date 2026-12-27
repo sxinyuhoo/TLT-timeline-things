@@ -711,6 +711,8 @@ export const EN: Record<string, string> = {
   "固定挂到某条任务…（以后直开）": "Pin to one of them… (opens directly next time)",
   "已把这条日程固定挂到「{d} · {t}」": "Pinned this entry to “{d} · {t}”",
   "没排日期": "No date",
+  "给这天加日程": "Add to this day",
+  "这天还没有安排": "Nothing planned for this day",
 
   "人员": "People",
   "随手画": "Sketch",

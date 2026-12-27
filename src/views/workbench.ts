@@ -1953,7 +1953,8 @@ export class WorkbenchView extends ItemView {
     head.appendChild(x);
     panel.appendChild(head);
     const body = el("div", "tlt-drawer-b");
-
+    // 抽屉里就是「项目与列表」那份侧栏（inDrawer 会跳过折叠态，永远画完整内容）
+    body.appendChild(this.sidebar(true));
     panel.appendChild(body);
     const close = () => { shade.remove(); panel.remove(); };
     x.onclick = close;
@@ -2765,7 +2766,45 @@ export class WorkbenchView extends ItemView {
 
     p.appendChild(head);       // 星期表头只在「日程」模式挂：概览模式不留月历的任何残影
     p.appendChild(grid);
+    // 手机档：7 列格子挤得只能看日期与条数，内容一律放到下面的「这天有什么」清单里
+    if (this.tier === "phone") p.appendChild(this.monthDayList());
     return p;
+  }
+
+  /** 手机档月视图的「这天有什么」：列出选中那天的全部内容，点一行看详情 */
+  private monthDayList(): HTMLElement {
+    const box = el("div", "tlt-daylist");
+    const blocks = this.blocksOn(this.viewDate);
+    const d = D(this.viewDate);
+    const head = el("div", "tlt-daylist-h");
+    head.append(
+      el("b", "", `${d.getMonth() + 1}/${d.getDate()} · ${T("周{w}", { w: weekday(d.getDay()) })}`
+        + (this.viewDate === todayISO() ? T(" · 今天") : "")),
+      el("span", "tlt-daylist-n", T("{n} 条", { n: blocks.length })),
+    );
+    const add = el("button", "tlt-btn tlt-icobtn");
+    svgIcon(add, "plus", 13);
+    add.title = T("给这天加日程");
+    add.onclick = (ev) => {
+      ev.stopPropagation();
+      new QuickLogModal(this.app, this.store, this.viewDate, () => { void this.refresh(); }).open();
+    };
+    head.appendChild(add);
+    box.appendChild(head);
+    if (!blocks.length) {
+      box.appendChild(el("div", "tlt-hint tlt-daylist-empty", T("这天还没有安排")));
+      return box;
+    }
+    blocks.forEach((b) => {
+      const row = el("div", "tlt-mrow " + b.kind + (b.done ? " done" : ""));
+      row.setCssProps({ "--hue": this.hueFor(b.item.id, new Set<string>()) });
+      row.append(el("span", "tlt-mrt", b.st ? `${b.st}${b.en ? "–" + b.en : ""}` : T("全天")),
+        el("span", "tlt-mrn", b.title));
+      row.title = `${b.title}\n${b.st || ""}${b.en ? "–" + b.en : ""}`;
+      row.onclick = (ev) => { ev.stopPropagation(); this.openBlock(b); };
+      box.appendChild(row);
+    });
+    return box;
   }
 
   /**
@@ -3195,6 +3234,11 @@ export class WorkbenchView extends ItemView {
       const wkCol = pick(".tlt-wcol[data-day]");
       const mCell = pick(".tlt-mcell[data-day]");
       // 点格子里的空白＝就地建一条日程（周视图还能按点的高度给时间）；点日期数字/列头才去那天
+      if (!pick("[data-goday]") && mCell && this.tier === "phone") {
+        // 手机档：格子只有几十像素宽，点它是"看这天"（下面的清单跟着换），不是新建
+        this.viewDate = k;
+        await this.render(); return;
+      }
       if (!pick("[data-goday]") && (wkCol || mCell)) {
         // 周视图按点的高度给时间；月视图没有时间轴——今天用"现在向下取到半小时"，别的日子用 09:00
         const startAt = wkCol ? this.timeAtY(ev.clientY)

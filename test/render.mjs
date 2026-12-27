@@ -1577,6 +1577,66 @@ await t("日程认领：同名多条按「同一天」挑——不许撞到已�
   await view.store.load();
 });
 
+await t("手机档：侧栏折叠后打开抽屉要有内容（不是空壳）", async () => {
+  document.body.empty();
+  files["TLT/tasks/抽屉测试.md"] = `# 抽屉测试\n\n## 一期\n\n- [ ] 抽屉里的活 📅 ${D}\n`;
+  const view = mount(WorkbenchView);
+  Object.defineProperty(view.contentEl, "clientWidth", { configurable: true, get: () => 390 });   // jsdom 量不出宽度，强制手机档
+  await view.onOpen();
+  await view.store.load();
+  await view.render();
+  assert.equal(view.contentEl.dataset.tier, "phone", "390 宽应判成手机档");
+  const side = view.contentEl.querySelector(".tlt-side");
+  assert.ok(side && side.classList.contains("off"), "手机档默认收栏");
+  const reopen = side.querySelector(".tlt-fold-btn");
+  assert.ok(reopen, "收起的侧栏要有展开按钮");
+  reopen.click();
+  await new Promise((r) => window.setTimeout(r, 30));
+  const drawer = view.contentEl.querySelector(".tlt-drawer");
+  assert.ok(drawer, "点展开应打开抽屉");
+  const inner = drawer.querySelector(".tlt-drawer-b .tlt-side");
+  assert.ok(inner, "抽屉里要真的有侧栏（修前 .tlt-drawer-b 是空的）");
+  const projs = [...inner.querySelectorAll(".tlt-proj[data-proj]")].map((n) => n.dataset.proj);
+  assert.ok(projs.length >= 1 && projs.includes("抽屉测试"), `抽屉里要有项目清单，实际 ${projs.join(",")}`);
+  // 抽屉里不显示「收起项目栏」按钮（点了也没有可见效果，用户只会困惑）
+  const css = (await import("node:fs")).readFileSync("styles.css", "utf8");
+  assert.ok(/\.tlt-side\.in-drawer\s+\.tlt-fold-btn\s*\{\s*display:\s*none/.test(css), "抽屉里要隐藏折叠按钮");
+  delete files["TLT/tasks/抽屉测试.md"];
+  await view.store.load();
+});
+
+await t("手机档月视图：月历下面要列「这天有什么」，点格子换天不新建", async () => {
+  document.body.empty();
+  const f = "TLT/tasks/月视图手机.md";
+  files[f] = `# 月视图手机\n\n## 一期\n\n`
+    + `- [ ] 上午的活 📅 2026-12-21 [st:: 09:00] [en:: 10:00] [plan:: 2026-12-21]\n`
+    + `- [ ] 下午的活 📅 2026-12-22 [st:: 14:00] [en:: 15:00] [plan:: 2026-12-22]\n`;
+  files["TLT/logs/2026-12.md"] = `# 记录 2026-12\n\n## 2026-12-21\n\n- 11:00–12:00 一条记录\n`;
+  const view = mount(WorkbenchView);
+  Object.defineProperty(view.contentEl, "clientWidth", { configurable: true, get: () => 390 });
+  await view.onOpen();
+  await view.store.load();
+  view.tab = "today"; view.calView = "m"; view.viewDate = "2026-12-21";
+  await view.render();
+  const list = view.contentEl.querySelector(".tlt-daylist");
+  assert.ok(list, "手机档月视图要有「这天有什么」清单（修前格子内容被 display:none 掉，只剩日期）");
+  const rows = [...list.querySelectorAll(".tlt-mrow")];
+  assert.equal(rows.length, 2, `12-21 应有 2 条（1 个计划块 + 1 条记录），实际 ${rows.length}`);
+  assert.ok((list.textContent || "").includes("上午的活") && (list.textContent || "").includes("一条记录"), `清单内容不对：${list.textContent}`);
+  assert.ok((list.querySelector(".tlt-daylist-h b")?.textContent || "").includes("12/21"), "表头要写清是哪天");
+  // 点另一天的格子＝换天看（不是新建日程）
+  const cell = [...view.contentEl.querySelectorAll(".tlt-mcell")].find((c) => c.dataset.day === "2026-12-22");
+  assert.ok(cell, "找不到 12-22 的格子");
+  cell.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => window.setTimeout(r, 80));
+  assert.equal(view.viewDate, "2026-12-22", "点格子应切到那天");
+  const list2 = view.contentEl.querySelector(".tlt-daylist");
+  assert.ok((list2.textContent || "").includes("下午的活"), `换天后清单要跟着换：${list2?.textContent}`);
+  assert.equal(list2.querySelectorAll(".tlt-mrow").length, 1, "12-22 只有 1 条");
+  delete files[f]; delete files["TLT/logs/2026-12.md"];
+  await view.store.load();
+});
+
 await t("同名同日：认不出就标「待认领」（虚线块）；手动固定挂接写 [todo:: 路径#行号]，之后直开", async () => {
   document.body.empty();
   const view = mount(WorkbenchView);
