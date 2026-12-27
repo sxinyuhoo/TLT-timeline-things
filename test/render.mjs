@@ -1610,6 +1610,7 @@ await t("手机档月视图：月历下面要列「这天有什么」，点格�
   const f = "TLT/tasks/月视图手机.md";
   files[f] = `# 月视图手机\n\n## 一期\n\n`
     + `- [ ] 上午的活 📅 2026-12-21 [st:: 09:00] [en:: 10:00] [plan:: 2026-12-21]\n`
+    + `- [x] 做完了的活 📅 2026-12-21 [st:: 15:00] [en:: 16:00] [plan:: 2026-12-21] [done:: 2026-12-21]\n`
     + `- [ ] 下午的活 📅 2026-12-22 [st:: 14:00] [en:: 15:00] [plan:: 2026-12-22]\n`;
   files["TLT/logs/2026-12.md"] = `# 记录 2026-12\n\n## 2026-12-21\n\n- 11:00–12:00 一条记录\n`;
   const view = mount(WorkbenchView);
@@ -1621,8 +1622,20 @@ await t("手机档月视图：月历下面要列「这天有什么」，点格�
   const list = view.contentEl.querySelector(".tlt-daylist");
   assert.ok(list, "手机档月视图要有「这天有什么」清单（修前格子内容被 display:none 掉，只剩日期）");
   const rows = [...list.querySelectorAll(".tlt-mrow")];
-  assert.equal(rows.length, 2, `12-21 应有 2 条（1 个计划块 + 1 条记录），实际 ${rows.length}`);
+  assert.equal(rows.length, 3, `12-21 应有 3 条（两个计划块 + 1 条记录），实际 ${rows.length}`);
   assert.ok((list.textContent || "").includes("上午的活") && (list.textContent || "").includes("一条记录"), `清单内容不对：${list.textContent}`);
+  // 格子里有「色块」：每条一个，实心＝已完成、空心＝未完成（文字行在手机档不画）
+  const cell21 = [...view.contentEl.querySelectorAll(".tlt-mcell")].find((c) => c.dataset.day === "2026-12-21");
+  const dots = [...cell21.querySelectorAll(".tlt-mdot")];
+  assert.equal(dots.length, 3, `12-21 格子里应有 3 个色块，实际 ${dots.length}`);
+  assert.equal(dots.filter((d) => d.classList.contains("done")).length, 1, "已完成的那条应是实心块");
+  assert.equal(dots.filter((d) => d.classList.contains("pend")).length, 2, "没做的应是空心块");
+  assert.equal(cell21.querySelectorAll(".tlt-mlist").length, 0, "手机档格子里不画文字行（内容在下面清单）");
+  assert.ok(view.contentEl.querySelector(".tlt-mdots-lg"), "手机档要有色块图例（已完成/未完成）");
+  // 色块的颜色令牌是「颜色本身」：写成 hsl(var(--hue)) 会算不出颜色 → 透明不可见（已踩过）
+  const css2 = (await import("node:fs")).readFileSync("styles.css", "utf8");
+  assert.ok(/\.tlt-mdot\s*\{[^}]*background:\s*var\(--hue/.test(css2), "色块要用 var(--hue) 直接当颜色");
+  assert.ok(!/hsl\(var\(--hue/.test(css2), "不许把 --hue 塞进 hsl()（那是数字令牌的用法）");
   assert.ok((list.querySelector(".tlt-daylist-h b")?.textContent || "").includes("12/21"), "表头要写清是哪天");
   // 点另一天的格子＝换天看（不是新建日程）
   const cell = [...view.contentEl.querySelectorAll(".tlt-mcell")].find((c) => c.dataset.day === "2026-12-22");

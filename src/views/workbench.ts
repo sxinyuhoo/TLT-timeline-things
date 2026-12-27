@@ -2715,8 +2715,24 @@ export class WorkbenchView extends ItemView {
       num.dataset.goday = "1";              // 只有点日期数字才是"去那天"，格子里的空白留给"建日程"
       num.append(el("span", "", String(d.getDate())));
       const blocks = this.blocksOn(k);
-      if (blocks.length) num.appendChild(el("span", "tlt-mdc", T("{n} 条", { n: blocks.length })));
+      const phoneCell = this.tier === "phone";
+      // 手机格子只有 ~47px 宽：放不下文字行，条数缩成纯数字，内容用色块表示
+      if (blocks.length) num.appendChild(el("span", "tlt-mdc", phoneCell ? String(blocks.length) : T("{n} 条", { n: blocks.length })));
       cell.appendChild(num);
+      if (phoneCell) {
+        // 色块＝那天的每一条：实心＝已完成，空心＝未完成（颜色跟项目走，和桌面端的色条同一个语言）
+        const dots = el("div", "tlt-mdots");
+        blocks.slice(0, 6).forEach((b) => {
+          const dot = el("i", "tlt-mdot" + (b.done ? " done" : " pend"));
+          dot.setCssProps({ "--hue": this.hueFor(b.item.id, new Set<string>()) });
+          dot.title = `${b.title}${b.done ? "（已完成）" : ""}`;
+          dots.appendChild(dot);
+        });
+        if (blocks.length > 6) dots.appendChild(el("i", "tlt-mdot more"));
+        cell.appendChild(dots);
+        grid.appendChild(cell);
+        return;
+      }
       const list = el("div", "tlt-mlist");
       // 最多 4 条，多出来的收成「+N 个」（用户要的：4 条大概占满一格）
       const shown = blocks.slice(0, blocks.length > 4 ? 4 : blocks.length);
@@ -2767,7 +2783,18 @@ export class WorkbenchView extends ItemView {
     p.appendChild(head);       // 星期表头只在「日程」模式挂：概览模式不留月历的任何残影
     p.appendChild(grid);
     // 手机档：7 列格子挤得只能看日期与条数，内容一律放到下面的「这天有什么」清单里
-    if (this.tier === "phone") p.appendChild(this.monthDayList());
+    if (this.tier === "phone") {
+      const lg = el("div", "tlt-mdots-lg");
+      lg.append(
+        el("i", "tlt-mdot done lg dot-demo"),
+        el("span", "", T("已完成")),
+        el("i", "tlt-mdot pend lg dot-demo"),
+        el("span", "", T("未完成")),
+        el("span", "tlt-mdots-lg-h", T("点某天看内容")),
+      );
+      p.appendChild(lg);
+      p.appendChild(this.monthDayList());
+    }
     return p;
   }
 

@@ -1860,6 +1860,18 @@ body.tlt-light .tlt-root .tlt-card:hover { box-shadow: 0 4px 14px rgba(28, 34, 5
 .tlt-mdc { font-size: 8px; color: var(--tlt-ink5); }
 .tlt-mlist { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; }
 /* 手机档月视图：格子只留日期与条数，内容在下面的「这天有什么」清单里 */
+/* 手机档月历格子里的色块：每条一个，实心＝已完成、空心＝未完成（颜色跟项目走） */
+.tlt-mdots { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; overflow: hidden; max-height: 24px; }
+.tlt-mdot { width: 6px; height: 9px; border-radius: 2px; flex: none;
+  background: var(--hue, #5B6CFF); }                     /* --hue 存的是颜色本身，别套 hsl() */
+.tlt-mdot.pend { background: color-mix(in srgb, var(--hue, #5B6CFF) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hue, #5B6CFF); }
+.tlt-mdot.more { width: 4px; background: var(--tlt-ink5); box-shadow: none; }
+.tlt-mdots-lg { display: flex; align-items: center; gap: 5px; margin-top: 8px; padding: 0 2px;
+  font-size: 9.5px; color: var(--tlt-ink4); }
+.tlt-mdots-lg .dot-demo { width: 6px; height: 9px; }
+.tlt-mdots-lg .tlt-mdot { --hue: var(--tlt-acc, #5B6CFF); }
+.tlt-mdots-lg-h { margin-left: auto; }
 .tlt-daylist { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--tlt-line);
   display: flex; flex-direction: column; gap: 2px; }
 .tlt-daylist-h { display: flex; align-items: center; gap: 8px; padding: 0 2px 6px; }
