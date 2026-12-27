@@ -1387,8 +1387,8 @@ export class QuickTaskModal extends TltModal {
     window.setTimeout(() => {
       // 只在这 50ms 里用户什么都没点的时候才抢焦点：
       // 否则会把用户刚点开的（子项）编辑框顶掉，表现就是"点了没用/闪一下没了"。
-      const ae = document.activeElement as HTMLElement | null;
-      if (ae && ae !== document.body && this.contentEl.contains(ae)) return;
+      const ae = activeDocument.activeElement as HTMLElement | null;
+      if (ae && ae !== activeDocument.body && this.contentEl.contains(ae)) return;
       title.focus();
     }, 50);
     title.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) ok.click(); });
@@ -1445,8 +1445,8 @@ export class QuickLogModal extends TltModal {
     window.setTimeout(() => {
       // 只在这 50ms 里用户什么都没点的时候才抢焦点：
       // 否则会把用户刚点开的（子项）编辑框顶掉，表现就是"点了没用/闪一下没了"。
-      const ae = document.activeElement as HTMLElement | null;
-      if (ae && ae !== document.body && this.contentEl.contains(ae)) return;
+      const ae = activeDocument.activeElement as HTMLElement | null;
+      if (ae && ae !== activeDocument.body && this.contentEl.contains(ae)) return;
       title.focus();
     }, 50);
   }
@@ -1958,8 +1958,8 @@ export class IdeaModal extends TltModal {
     window.setTimeout(() => {
       // 只在这 50ms 里用户什么都没点的时候才抢焦点：
       // 否则会把用户刚点开的（子项）编辑框顶掉，表现就是"点了没用/闪一下没了"。
-      const ae = document.activeElement as HTMLElement | null;
-      if (ae && ae !== document.body && this.contentEl.contains(ae)) return;
+      const ae = activeDocument.activeElement as HTMLElement | null;
+      if (ae && ae !== activeDocument.body && this.contentEl.contains(ae)) return;
       title.focus();
     }, 50);
   }
@@ -1976,14 +1976,14 @@ export function popMenu(
   align: "left" | "right" = "left",
   at?: { x: number; y: number },
 ) {
-  document.querySelectorAll(".tlt-menu").forEach((n) => n.remove());
+  activeDocument.querySelectorAll(".tlt-menu").forEach((n) => n.remove());
   const m = el("div", "tlt-menu");
   items.forEach((it) => {
     const b = el("button", "tlt-menu-i" + (it.danger ? " danger" : ""), it.label);
     b.onclick = () => { m.remove(); void it.onClick(); };
     m.appendChild(b);
   });
-  document.body.appendChild(m);
+  activeDocument.body.appendChild(m);
   // 四边都夹进视口：上面放不下就翻到下面，两边都放不下就贴边——否则菜单会伸出窗口被裁掉
   const PAD = 8;
   const r = anchor.getBoundingClientRect();
@@ -2003,9 +2003,9 @@ export function popMenu(
   m.style.left = `${Math.round(Math.max(PAD, Math.min(left, vw - w - PAD)))}px`;
   m.style.top = `${Math.round(Math.max(PAD, Math.min(top, vh - h - PAD)))}px`;
   const off = (e: MouseEvent) => {
-    if (!m.contains(e.target as Node)) { m.remove(); document.removeEventListener("mousedown", off); }
+    if (!m.contains(e.target as Node)) { m.remove(); activeDocument.removeEventListener("mousedown", off); }
   };
-  window.setTimeout(() => document.addEventListener("mousedown", off), 0);
+  window.setTimeout(() => activeDocument.addEventListener("mousedown", off), 0);
 }
 
 export class TagEditModal extends TltModal {

@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 
 /* ---------- 1) 造一个最小 DOM ---------- */
 const dom = new JSDOM(`<!doctype html><html><body class="theme-dark"></body></html>`, { pretendToBeVisual: true });
+globalThis.activeDocument = dom.window.document;   // Obsidian 的全局（jsdom 里没有）
 const g = globalThis;
 g.window = dom.window;
 g.document = dom.window.document;
@@ -1813,6 +1814,7 @@ await t("手机档周视图：整周 7 列都在（挤不下就横滑，不是�
 await t("tlt-daily：编辑视图那份也要跟着工作台更新（宿主上记了源码就用当前实例重画，旧闭包不算数）", async () => {
   document.body.empty();
   const n0 = new Date();
+  if (n0.getHours() < 7) { console.log("   （跳过：现在还没到 07:00，时间轴从 07:00 起才有『现在』线）"); return; }
   const TS = `${n0.getFullYear()}-${String(n0.getMonth() + 1).padStart(2, "0")}-${String(n0.getDate()).padStart(2, "0")}`;
   const path = `70-生活/diary/2026/${TS.replace(/-/g, "")}.md`;
   files["TLT/tasks/日记同步.md"] = `# 日记同步（测试）\n\n## 一期\n\n- [ ] 编辑视图要同步的任务 📅 ${TS} [est:: 1]\n`;
@@ -4184,13 +4186,14 @@ await t("样式：年视图铺满宽度、选中日不再整列蒙底色", async
 await t("里程碑状态：只看显式标记（任务全勾完不再自动完成）", async () => {
   document.body.empty();
   Object.keys(files).forEach((k) => { if (k.startsWith("TLT/tasks/")) delete files[k]; });
-  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 没做完的活 📅 ${D}\n\n## 二期\n`;
+  const TD = (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; })();
+  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [ ] 没做完的活 📅 ${TD}\n\n## 二期\n`;
   await store.load();
   const ms = () => store.milestones("示例项目");
   const one = () => ms().find((m) => m.name === "一期");
   // 没标就是没完成——哪怕任务全勾完也不再自动算完成
   assert.equal(store.milestoneDone(one()), false, "没显式标记＝没完成");
-  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [x] 全勾完了 📅 ${D} [done:: ${D}]\n\n## 二期\n`;
+  files["TLT/tasks/示例项目.md"] = `# 示例项目\n\n## 一期\n\n- [x] 全勾完了 📅 ${TD} [done:: ${TD}]\n\n## 二期\n`;
   await store.load();
   assert.equal(store.milestoneDone(one()), false, "任务全勾完也不再自动算完成");
   assert.equal(store.milestoneTasksAllDone(one()), true, "但要知道'任务都勾完了'，好提醒用户标一下");
@@ -4199,7 +4202,7 @@ await t("里程碑状态：只看显式标记（任务全勾完不再自动完�
   await store.load();
   const text = files["TLT/tasks/示例项目.md"];
   assert.match(text, /\[ms:: 🌕\]/, `该写进文件：${JSON.stringify(text)}`);
-  assert.match(text, new RegExp(`\\[ms-done:: ${D}\\]`), `该记完成日：${JSON.stringify(text)}`);
+  assert.match(text, new RegExp(`\\[ms-done:: ${TD}\\]`), `该记完成日：${JSON.stringify(text)}`);
   assert.equal(store.milestoneDone(one()), true, "显式完成优先");
   // 空里程碑：只有显式才可能完成
   const two = () => ms().find((m) => m.name === "二期");
@@ -4920,7 +4923,8 @@ await t("日历默认定位：周视图居中 08:30；手机档日/周视图交�
   document.body.empty();
   const view = mount(WorkbenchView);
   await view.onOpen();
-  view.tab = "today"; view.calView = "w"; view.viewDate = D;      // 就是今天
+  const TD = (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; })();
+  view.tab = "today"; view.calView = "w"; view.viewDate = TD;     // 就是今天（现算，跨零点也不会和模块级 D 错开）
   view.focusPending = null; view.weekScroll = null; view.renderedWeek = "";
   await view.render();
   assert.equal(view.focusPending, 8 * 60 + 30, `周视图默认从 08:30 开始看（510 分钟），实际 ${view.focusPending}`);

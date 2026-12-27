@@ -2,6 +2,8 @@
  * 浏览器里能真点的测试台：把真实 Store + 两个 View 挂到页面，暴露 window.__tlt
  * 只用于本机 CDP 验证（弹窗、滚动、多选这类 jsdom 测不出来的东西）
  */
+/** Obsidian 的全局（浏览器里没有）：源码统一用 activeDocument */
+(globalThis as any).activeDocument = document;
 import { WorkbenchView } from "../src/views/workbench";
 import * as modals from "../src/views/modals";
 import { Store } from "../src/store";

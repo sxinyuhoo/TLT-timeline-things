@@ -12,7 +12,7 @@ import { App, TFile } from "obsidian";
  */
 export function attachLinkSuggest(app: App, ta: HTMLTextAreaElement): () => void {
   const doc = ta.ownerDocument;
-  const adopt = <T extends Element>(el: T): T => (doc === document ? el : doc.adoptNode(el));
+  const adopt = <T extends Element>(el: T): T => (doc === activeDocument ? el : doc.adoptNode(el));
   const pop = adopt(createDiv({ cls: "tlt-suggest tlt-hidden" }));
   doc.body.appendChild(pop);
 

@@ -131,7 +131,7 @@ export class TLTPlugin extends Plugin {
   /** 立刻把所有日记块重画一遍（选择器放宽：阅读视图、实时预览、弹窗里的都算） */
   private drawDailyBlocks(): void {
     const hosts = new Set<HTMLElement>();
-    document
+    activeDocument
       .querySelectorAll<HTMLElement>('[class*="block-language-tlt-daily"], .tlt-daily-host, .tlt-daily')
       .forEach((el) => {
         // 块本身可能被包了一层：往上找到真正挂着画法的那个宿主
@@ -382,7 +382,7 @@ export class TLTPlugin extends Plugin {
   }
 
   onunload() {
-    document.body.removeClass("tlt-light"); document.body.removeClass("tlt-dark");
+    activeDocument.body.removeClass("tlt-light"); activeDocument.body.removeClass("tlt-dark");
     void this.mcp?.stop();                       // 插件卸载 / 关库时把 MCP 服务收掉
   }
 
@@ -527,10 +527,10 @@ export class TLTPlugin extends Plugin {
 
   /** Obsidian 现在是深是浅（类可能挂在 body 或 html 上，都问一遍，最后按背景亮度兜底） */
   private obsidianIsDark(): boolean {
-    const cls = `${document.body.className} ${document.documentElement.className}`;
+    const cls = `${activeDocument.body.className} ${activeDocument.documentElement.className}`;
     if (/\btheme-dark\b/.test(cls)) return true;
     if (/\btheme-light\b/.test(cls)) return false;
-    const c = getComputedStyle(document.body);
+    const c = getComputedStyle(activeDocument.body);
     const raw = (c.getPropertyValue("--background-primary") || c.backgroundColor || "").trim();
     const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(raw);
     if (m) return (Number(m[1]) + Number(m[2]) + Number(m[3])) / 3 < 128;
@@ -544,8 +544,8 @@ export class TLTPlugin extends Plugin {
   /** auto 也要落到一个明确类上：否则深浅切换时只有 CSS 猜得到，界面自己不知道 */
   applyTheme() {
     const light = this.isLight();
-    document.body.toggleClass("tlt-light", light);
-    document.body.toggleClass("tlt-dark", !light);
+    activeDocument.body.toggleClass("tlt-light", light);
+    activeDocument.body.toggleClass("tlt-dark", !light);
   }
   toggleTheme() {
     // 三态循环：浅 → 深 → 跟随系统

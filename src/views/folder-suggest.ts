@@ -11,7 +11,7 @@ export function attachFolderSuggest(app: App, input: HTMLInputElement): void {
   // 否则会被建到主窗口，用户在设置窗口里什么也看不到。
   const doc = input.ownerDocument;
   /** 在输入框所属窗口里建元素：先在主文档建，再 adoptNode 挪过去（设置页常开在独立窗口） */
-  const adopt = <T extends Element>(el: T): T => (doc === document ? el : doc.adoptNode(el));
+  const adopt = <T extends Element>(el: T): T => (doc === activeDocument ? el : doc.adoptNode(el));
   const mkDiv = (cls: string, text?: string): HTMLElement => adopt(createDiv(text === undefined ? { cls } : { cls, text }));
   const pop = mkDiv("tlt-suggest tlt-hidden");
   doc.body.appendChild(pop);

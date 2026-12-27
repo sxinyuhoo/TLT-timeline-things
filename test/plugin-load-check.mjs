@@ -12,7 +12,8 @@ const VAULT = process.argv[3];
 const require_ = createRequire(import.meta.url);
 
 /* 1) DOM */
-const dom = new JSDOM(`<!doctype html><html><body class="theme-dark"></body></html>`, { pretendToBeVisual: true, url: "app://obsidian.md/index.html" });
+const dom = new JSDOM(`<!doctype html><html><body class="theme-dark"></body></html>`, { pretendToBeVisual: true, url: "app://obsidian.md/index.html" });globalThis.activeDocument = dom.window.document;   // Obsidian 的全局（jsdom 里没有）
+
 const w = dom.window;
 const g = globalThis;
 g.window = w; g.document = w.document;

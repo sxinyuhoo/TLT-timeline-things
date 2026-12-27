@@ -28,6 +28,7 @@ await esbuild.build({
 const lib = await import("./vault-render-bundle.mjs?" + Date.now());
 
 const dom = new JSDOM(`<!doctype html><html><body class="theme-dark"></body></html>`, { pretendToBeVisual: true });
+globalThis.activeDocument = dom.window.document;   // Obsidian 的全局（jsdom 里没有）：源码统一用 activeDocument
 const g = globalThis;
 g.window = dom.window;
 g.document = dom.window.document;

@@ -118,7 +118,7 @@ const ICON_SHAPES: Record<string, IconNode[]> = {
 /** 往元素里画一个小图标（内联 SVG，不依赖 Obsidian 的图标注册表） */
 export function svgIcon(parent: HTMLElement, name: string, size = 14): SVGElement {
   const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
+  const svg = activeDocument.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
@@ -128,7 +128,7 @@ export function svgIcon(parent: HTMLElement, name: string, size = 14): SVGElemen
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   for (const [tag, attrs] of ICON_SHAPES[name] || []) {
-    const node = document.createElementNS(NS, tag);
+    const node = activeDocument.createElementNS(NS, tag);
     Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
     svg.appendChild(node);
   }

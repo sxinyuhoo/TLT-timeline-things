@@ -21,6 +21,7 @@ await build({
 });
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+globalThis.activeDocument = dom.window.document;   // Obsidian 的全局（jsdom 里没有）：源码统一用 activeDocument
 const g = globalThis;
 g.window = dom.window; g.document = dom.window.document;
 g.HTMLElement = dom.window.HTMLElement; g.Element = dom.window.Element; g.Node = dom.window.Node;

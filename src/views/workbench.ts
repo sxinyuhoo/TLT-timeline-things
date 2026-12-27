@@ -203,7 +203,7 @@ export class WorkbenchView extends ItemView {
    */
   private measureTier(): "wide" | "mid" | "narrow" | "phone" {
     const w = this.contentEl.clientWidth || 1200;
-    const mobile = document.body.classList.contains("is-mobile");
+    const mobile = activeDocument.body.classList.contains("is-mobile");
     if (w < 620) return "phone";
     if (mobile && w < 900) return "phone";
     if (w < 840) return "narrow";
@@ -317,8 +317,8 @@ export class WorkbenchView extends ItemView {
   private guardEscape(ev: KeyboardEvent) {
     if (ev.key !== "Escape") return;
     if (this.app.workspace.getActiveViewOfType(WorkbenchView) !== this) return;
-    if (document.querySelector(".modal-container")) return;
-    const ae = document.activeElement as HTMLElement | null;
+    if (activeDocument.querySelector(".modal-container")) return;
+    const ae = activeDocument.activeElement as HTMLElement | null;
     if (ae && this.contentEl.contains(ae) &&
       (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) {
       // 焦点在本视图的输入框里：Esc = 清掉搜索词并让出焦点（绝不把 Esc 让给 Obsidian 去切标签页）
@@ -355,7 +355,7 @@ export class WorkbenchView extends ItemView {
     this.registerDomEvent(window, "keydown", (ev) => this.guardEscape(ev), true);
     // 回到窗口（睡了一夜/切走又切回来）时立刻对一次表：跨天就马上跟到今天，不等下一次心跳
     this.registerDomEvent(window, "focus", () => { this.tickNow(); });
-    this.registerDomEvent(document, "visibilitychange", () => { if (!document.hidden) this.tickNow(); });
+    this.registerDomEvent(activeDocument, "visibilitychange", () => { if (!activeDocument.hidden) this.tickNow(); });
     this.contentEl.addEventListener("click", (ev) => { void this.onClick(ev); });
     await this.ensureData();
     // 挂 ResizeObserver：视图从"没有尺寸"变成"有尺寸"的那一刻补做定位。
@@ -422,7 +422,7 @@ export class WorkbenchView extends ItemView {
     }
     this.renderedWeek = "";
     // 输入框在 render 里会被重建，先记下焦点与光标位置，建完再还回去
-    const ae = document.activeElement;
+    const ae = activeDocument.activeElement;
     const focusKey = ae?.instanceOf(HTMLInputElement) && ae.dataset.focuskey
       ? { key: ae.dataset.focuskey, start: ae.selectionStart ?? 0, end: ae.selectionEnd ?? 0 }
       : null;
@@ -2082,7 +2082,7 @@ export class WorkbenchView extends ItemView {
       title.appendChild(pr);
     }
     const tx = el("span", "tlt-task-tx");     // 文本单独一层：列表里长标题最多折两行，圆点仍跟第一行对齐
-    tx.appendChild(document.createTextNode(t.title));
+    tx.appendChild(activeDocument.createTextNode(t.title));
     title.appendChild(tx);
     body.appendChild(title);
     const meta = el("div", "tlt-task-m");

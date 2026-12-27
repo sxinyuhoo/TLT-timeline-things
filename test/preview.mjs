@@ -4,6 +4,7 @@ import esbuild from "esbuild";
 import fs from "node:fs";
 
 const dom = new JSDOM(`<!doctype html><html><body class="theme-dark"></body></html>`, { pretendToBeVisual: true });
+globalThis.activeDocument = dom.window.document;   // Obsidian 的全局（jsdom 里没有）：源码统一用 activeDocument
 const g = globalThis;
 g.window = dom.window; g.document = dom.window.document;
 g.HTMLElement = dom.window.HTMLElement;
