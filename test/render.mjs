@@ -1578,6 +1578,41 @@ await t("日程认领：同名多条按「同一天」挑——不许撞到已�
   await view.store.load();
 });
 
+await t("新建任务：不许插进上一条任务和它的备注之间（否则备注会跟错人）", async () => {
+  document.body.empty();
+  const f = "TLT/tasks/插队测试.md";
+  files[f] = `# 插队测试\n\n## 一期\n\n`
+    + `- [x] 先做的活 📅 2026-12-24 [done:: 2026-12-24]\n`
+    + `  > 2026-12-24：这是先做的活的备注\n`
+    + `  > 第二行备注\n`
+    + `- [ ] 早就有的活 📅 2026-12-20\n`
+    + `\n## 二期\n`;
+  await store.load();
+  await store.addTask("插队测试", "一期", { title: "新插的任务" });
+  await store.load();
+  const text = files[f];
+  assert.ok(text.indexOf("新插的任务") > text.indexOf("第二行备注"),
+    `新任务要排在「上一条任务+它的备注」整块之后，不能插在中间：\n${text}`);
+  const old = store.tasks.find((x) => x.title === "先做的活");
+  const fresh = store.tasks.find((x) => x.title === "新插的任务");
+  assert.ok((old.note || "").includes("这是先做的活的备注"), `备注要留在原任务上：${old && old.note}`);
+  assert.ok(!(fresh.note || "").includes("这是先做的活的备注"), `新任务不许拿到别人的备注：${fresh && fresh.note}`);
+  // 子项也要跟着旧任务：新任务插进来后，旧任务的第 1 个子项仍是它自己的
+  files[f] = `# 插队测试\n\n## 一期\n\n`
+    + `- [ ] 带子项的活 📅 2026-12-24\n`
+    + `  - [ ] 子项一\n`
+    + `  > 备注一行\n`
+    + `\n## 二期\n`;
+  await store.load();
+  await store.addTask("插队测试", "一期", { title: "又插一条" });
+  await store.load();
+  const withSteps = store.tasks.find((x) => x.title === "带子项的活");
+  assert.equal(withSteps.steps.length, 1, `子项要留在原任务上，实际 ${withSteps.steps.map((x) => x.text)}`);
+  assert.ok((withSteps.note || "").includes("备注一行"), `备注也要留在原任务上（实际 note=${JSON.stringify(withSteps.note)}，文件=${JSON.stringify(files[f])}）`);
+  delete files[f];
+  await store.load();
+});
+
 await t("手机档：侧栏折叠后打开抽屉要有内容（不是空壳）", async () => {
   document.body.empty();
   files["TLT/tasks/抽屉测试.md"] = `# 抽屉测试\n\n## 一期\n\n- [ ] 抽屉里的活 📅 ${D}\n`;

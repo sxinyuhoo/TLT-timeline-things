@@ -1079,7 +1079,14 @@ export class Store {
           let anchor = h + 1;
           for (let i = h + 1; i < lines.length; i++) {
             if (/^#{1,2}\s/.test(lines[i])) break;
-            if (/^\s*[-*+]\s+\[.\]/.test(lines[i])) anchor = i + 1;
+            if (/^\s*[-*+]\s+\[.\]/.test(lines[i])) {
+              // 一条任务＝任务行 + 它下面**所有**缩进内容（子项 `  - [ ]`、备注 `  > `…）。
+              // 只把锚点放到"任务行+1"，新任务就会插进上一条任务和它的备注之间 →
+              // 备注被算到新任务头上（2026-12-29 用户报的「新任务出现别人的备注」）。
+              let end = i + 1;
+              while (end < lines.length && /^\s{2,}\S/.test(lines[end])) end++;
+              anchor = end;
+            }
           }
           lines.splice(anchor, 0, ...block.split("\n"));
           return lines.join("\n");
@@ -1097,35 +1104,12 @@ export class Store {
     await this.ensureFolder(this.settings.tasksFolder);
     if (!t.created) t = { ...t, created: todayISO() };      // 生命周期时间：创建
     await this.appendEvent({ kind: "task.created", project, task: t.title, milestone });
-    const path = normalizePath(`${this.settings.tasksFolder}/${project}.md`);
-    let file = await this.fileByPath(path);
     const line = newTaskLine(t);
     // 子项跟在任务行下面（两空格缩进的 checklist）
-    const block = [line, ...(t.steps ?? []).map((x) => `  - [${x.done ? "x" : " "}] ${x.text}`)];
-    if (!file) {
-      const head = `# ${project}\n\n${milestone ? `## ${milestone}\n\n` : ""}${block.join("\n")}\n`;
-      await this.createSafe(path, head);
-      return;
-    }
-    await this.app.vault.process(file, (data) => {
-      const lines = data.split(/\r?\n/);
-      if (milestone) {
-        const h = lines.findIndex((l) => new RegExp(`^##\\s+${milestone.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`).test(l));
-        if (h >= 0) {
-          let anchor = h + 1;
-          for (let i = h + 1; i < lines.length; i++) {
-            if (/^#{1,2}\s/.test(lines[i])) break;
-            if (/^\s*[-*+]\s+\[.\]/.test(lines[i])) anchor = i + 1;
-          }
-          lines.splice(anchor, 0, ...block);
-          return lines.join("\n");
-        }
-        lines.push("", `## ${milestone}`, "", ...block);
-        return lines.join("\n");
-      }
-      lines.push(...block);
-      return lines.join("\n");
-    });
+    // 插入点统一走 insertBlock：它会插到「上一条任务 + 它的子项/备注」整块之后，
+    // 别让新任务插进别人的备注里（2026-12-29 报的那个 bug）
+    const block = [line, ...(t.steps ?? []).map((x) => `  - [${x.done ? "x" : " "}] ${x.text}`)].join("\n");
+    await this.insertBlock(project, milestone, block);
   }
 
   /** 追加记录到月文件（按 ## 日期分节） */
