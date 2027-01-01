@@ -62,6 +62,13 @@ export const EN: Record<string, string> = {
   "今天到期": "due today",
   "这天没有待办，也没有记录": "Nothing to do and no records on this day",
   "日程记录": "Schedule records",
+  /* ---------- 日记块 · 月模式（date 写 YYYYMM/YYYY-MM） ---------- */
+  "{y} 年 {m} 月": "{y}-{m}",
+  "本月待做": "Due this month",
+  "本月计划做": "Planned this month",
+  "本月完成": "Done this month",
+  "本月日程": "Schedule records",
+  "这个月没有待办，也没有记录": "Nothing to do and no records this month",
   "{m} 个里程碑 · {n} 条任务 · 完成 {p}%": "{m} milestones · {n} tasks · {p}% done",
   "这个项目是做什么的、交付什么、有谁在参与…（存进项目文件的 frontmatter：desc）": "What this project is for, what it delivers, who is on it… (stored as `desc` in the project file's frontmatter)",
   "项目信息": "Project info",

@@ -115,17 +115,22 @@ Drop a code block into a note and today's tasks render right there; ticking writ
 ````markdown
 ```tlt-daily
 date: auto      # auto = date from the file name (so back-dated notes still work)
+                # 2026-10-29 (or 20261029) = one day
+                # 202611 (or 2026-11) = the whole month — no need for `days` (ignored)
 overdue: true   # list overdue tasks in their own group
 wip: false      # add an "In progress" group (started, not yet due)
 tree: true      # expand sub-steps
 who: true       # show owners
 scope: all      # all | work | personal
+days: 3         # this day + the next 2 (day mode only; month mode doesn't need it)
 ```
 ````
 
 Four groups: **Overdue / Due today / Planned for today / Done today**, each line carrying project · milestone · effort · owner.
 Add `wip: true` for a fifth group, **In progress** — started but not yet due, i.e. everything currently on your plate.
 No Tasks or Dataview plugin needed — it reads TLT's own data.
+
+**By the month**: put a month in `date` (`202611` or `2026-11`) and the block switches to a whole-month window — a header naming the month, and the groups become **Overdue / Due this month / Planned this month (started, no due date) / Done this month / Schedule records**. “Done this month” also shows the day each task was actually completed, and schedule records are ordered by day with an `MM-DD` prefix. For a monthly note (e.g. `202611-monthly-review.md`) just write `date: 202611`.
 
 “Done today” uses **the real completion date** (`[done:: date]`) and nothing else — no “file it by due date” guessing: a task due that day but ticked later shows up in the diary of the day it was actually ticked.
 

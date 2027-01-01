@@ -91,9 +91,102 @@ await t("parseDailyOptions：默认值 + 显式覆盖", async () => {
   const d = parseDailyOptions("");
   assert.equal(d.date, "auto"); assert.equal(d.overdue, true); assert.equal(d.tree, true); assert.equal(d.scope, "all");
   assert.equal(d.wip, false, "「进行中」默认关");
+  assert.equal(d.month, false, "默认不是月模式");
   const o = parseDailyOptions("date: 2026-10-01\noverdue: false\ntree: false\nwho: false\nscope: personal");
   assert.equal(o.date, "2026-10-01"); assert.equal(o.overdue, false); assert.equal(o.tree, false);
   assert.equal(o.who, false); assert.equal(o.scope, "personal");
+  assert.equal(o.month, false);
+});
+
+await t("date 解析：一天 / 一个月 / 乱写回落 auto", async () => {
+  // 一天：带连字符或紧凑 8 位，两种都认
+  assert.equal(parseDailyOptions("date: 2026-10-29").date, "2026-10-29");
+  assert.equal(parseDailyOptions("date: 20261029").date, "2026-10-29");
+  assert.equal(parseDailyOptions("date: 20261029").month, false);
+  // 一个月：YYYYMM 或 YYYY-MM（用户口径：输入月份就以月为单位）
+  const m1 = parseDailyOptions("date: 202611");
+  assert.equal(m1.month, true, "YYYYMM 应进月模式");
+  assert.equal(m1.date, "2026-11");
+  const m2 = parseDailyOptions("date: 2026-11");
+  assert.equal(m2.month, true); assert.equal(m2.date, "2026-11");
+  // 边界：月份必须是 01–12
+  assert.equal(parseDailyOptions("date: 202613").month, false);
+  assert.equal(parseDailyOptions("date: 202613").date, "auto");
+  // 乱写 → auto（不静默当成某个月）
+  assert.equal(parseDailyOptions("date: 十一月").date, "auto");
+  assert.equal(parseDailyOptions("date: 2026").date, "auto");
+  // days 与月模式并存时，days 不再参与（月窗口由 date 决定）
+  const m3 = parseDailyOptions("date: 202611\ndays: 5");
+  assert.equal(m3.month, true); assert.equal(m3.date, "2026-11");
+});
+
+await t("月模式：整月窗口分组（本月待做 / 本月计划做 / 本月完成 / 逾期）", async () => {
+  for (const k of Object.keys(fps.files)) delete fps.files[k];
+  fps.files["TLT/tasks/月窗口演示.md"] = `# 月窗口演示\n\n## 一期\n\n`
+    + `- [ ] 本月到期的活 📅 2026-11-05 [est:: 1]\n`
+    + `- [ ] 上个月就该交但没做的活 📅 2026-10-20 [pri:: 3]\n`
+    + `- [ ] 本月计划做（没截止）🛫 2026-11-12\n`
+    + `- [x] 本月做完的活 📅 2026-11-02 [done:: 2026-11-18]\n`
+    + `- [ ] 下个月的事 📅 2026-12-05\n`
+    + `- [x] 上个月做完的活 [done:: 2026-10-30]\n`;
+  const { store } = await makeStore();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  renderDaily(fakePlugin(store), host, "date: 202611", "70-生活/diary/2026/202611-月度复盘.md");
+
+  const text = host.textContent;
+  assert.ok(host.querySelector(".tlt-daily-month"), "月模式顶部要有「2026 年 11 月」抬头");
+  assert.equal(host.querySelector(".tlt-daily-month").textContent, "2026 年 11 月", "抬头＝解析出来的月份，不看文件名");
+
+  const heads = [...host.querySelectorAll(".tlt-daily-h")].map((h) => h.textContent);
+  assert.ok(heads.some((x) => x.startsWith("逾期") && x.includes("1")), `逾期 1（上月该交的）：${heads.join(" / ")}`);
+  assert.ok(heads.some((x) => x.startsWith("本月待做") && x.includes("1")), `本月待做 1：${heads.join(" / ")}`);
+  assert.ok(heads.some((x) => x.startsWith("本月计划做")), `应有「本月计划做」：${heads.join(" / ")}`);
+  assert.ok(heads.some((x) => x.startsWith("本月完成") && x.includes("1")), `本月完成 1：${heads.join(" / ")}`);
+
+  assert.ok(text.includes("本月到期的活"), "本月到期的要在");
+  assert.ok(text.includes("上个月就该交但没做的活"), "上月的逾期要在");
+  assert.ok(text.includes("本月计划做（没截止）"), "本月开工、没截止的要在");
+  assert.ok(text.includes("本月做完的活"), "本月完成的要在");
+  assert.ok(!text.includes("下个月的事"), "下个月的活不该出现在本月块里");
+  assert.ok(!text.includes("上个月做完的活"), "上个月完成的不该出现在本月块里");
+  assert.ok(text.includes("完成 2026-11-18"), "月模式下完成的活要标出真正完成的那天");
+  delete fps.files["TLT/tasks/月窗口演示.md"];
+});
+
+await t("月模式：wip 开着时，「挂着但本月不到期」的另起一组", async () => {
+  for (const k of Object.keys(fps.files)) delete fps.files[k];
+  fps.files["TLT/tasks/月窗口进行中.md"] = `# 月窗口进行中\n\n## 一期\n\n`
+    + `- [ ] 早早开工、下个月才交的活 🛫 2026-10-05 📅 2026-12-20\n`
+    + `- [ ] 本月到期的活 📅 2026-11-05\n`;
+  const { store } = await makeStore();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  renderDaily(fakePlugin(store), host, "date: 2026-11\nwip: true", "70-生活/diary/2026/202611-月度复盘.md");
+
+  const heads = [...host.querySelectorAll(".tlt-daily-h")].map((h) => h.textContent);
+  assert.ok(heads.some((x) => x.startsWith("进行中") && x.includes("1")), `进行中 1（跨月的活）：${heads.join(" / ")}`);
+  assert.ok(heads.some((x) => x.startsWith("本月待做") && x.includes("1")), `本月待做 1：${heads.join(" / ")}`);
+  // 跨月的活不能同时出现在「本月待做」里（两组不能重复）
+  const todoRow = [...host.querySelectorAll(".tlt-daily-row")].filter((r) => r.textContent.includes("早早开工"));
+  assert.equal(todoRow.length, 1, "跨月的活只出现一次");
+  delete fps.files["TLT/tasks/月窗口进行中.md"];
+});
+
+await t("月模式：日程记录按月收，行首补日期", async () => {
+  for (const k of Object.keys(fps.files)) delete fps.files[k];
+  fps.files["TLT/logs/2026-11.md"] = `# 2026-11\n\n## 2026-11-02\n\n- 09:10–09:40 晨会\n- 13:30 部门梳理\n\n## 2026-11-18\n\n- 10:00 验收会\n\n## 2026-10-30\n\n- 09:00 上个月的会\n`;
+  const { store } = await makeStore();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  renderDaily(fakePlugin(store), host, "date: 202611", "70-生活/diary/2026/202611-月度复盘.md");
+
+  const logs = [...host.querySelectorAll(".tlt-daily-logs li")].map((li) => li.textContent);
+  assert.equal(logs.length, 3, `只收本月的 3 条：${logs.join(" | ")}`);
+  assert.ok(logs[0].startsWith("11-02"), `行首是日期：${logs[0]}`);
+  assert.ok(logs.some((x) => x.includes("验收会")), "11-18 的要在");
+  assert.ok(!logs.some((x) => x.includes("上个月的会")), "10-30 的不该进来");
+  delete fps.files["TLT/logs/2026-11.md"];
 });
 
 await t("dateFromPath：文件名 8 位日期优先，否则回落今天", async () => {

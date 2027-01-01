@@ -1,7 +1,7 @@
 {
   "id": "tlt-timeline-things",
   "name": "TLT - Timeline + Tasks",
-  "version": "0.11.5",
+  "version": "0.11.6",
   "minAppVersion": "1.8.7",
   "description": "Timeline-first task manager: calendar, schedule, tasks, project milestones, team workload, quick notes and goal reminders — all plain Markdown in your vault. 以时间线为中心：日历、日程、任务、里程碑、人员饱和度、随手记、目标提醒.",
   "author": "sxinyuhoo",

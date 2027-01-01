@@ -1618,6 +1618,9 @@ body.tlt-light .tlt-root .tlt-card:hover { box-shadow: 0 4px 14px rgba(28, 34, 5
 .tlt-daily-step.done span { text-decoration: line-through; opacity: .6; }
 .tlt-daily-empty { color: var(--d-ink4); font-size: 12px; padding: 4px 0; }
 .tlt-daily-warn { color: var(--d-hot); font-size: 12px; padding: 4px 0; }
+/* 月模式的抬头（date 写 YYYYMM/YYYY-MM 时才有） */
+.tlt-daily-month { color: var(--d-ink4); font-size: 11px; letter-spacing: .06em; margin: 0 0 6px; }
+.tlt-daily-ld { opacity: .78; }
 
 /* 置顶的项目：左侧一道细竖条 + 名字更亮一档 */
 .tlt-proj.pin { position: relative; }

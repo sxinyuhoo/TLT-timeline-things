@@ -678,3 +678,9 @@ export function monthBounds(ref = new Date()) {
   const end = new Date(ref.getFullYear(), ref.getMonth() + 1, 0);
   return { start: iso(start), end: iso(end), label: `${ref.getFullYear()} 年 ${ref.getMonth() + 1} 月` };
 }
+
+/** "YYYY-MM" → 那个月的起止（含）。日记块的整月窗口用它（月模式的 date 就存成 "YYYY-MM"）。 */
+export function monthRangeOf(ym: string) {
+  const [y, m] = ym.split("-").map(Number);
+  return { start: iso(new Date(y, m - 1, 1)), end: iso(new Date(y, m, 0)) };
+}

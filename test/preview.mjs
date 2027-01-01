@@ -285,6 +285,63 @@ document.body.className = "theme-dark";
   console.log("wrote test/preview-daily.html");
 }
 
+// 日记块 · 月模式（date 写月份）：整月窗口长什么样
+{
+  document.body.empty();
+  document.body.className = "theme-dark";
+  const M0 = D.slice(0, 7);                       // 当前月 YYYY-MM
+  const pm = (n) => `${M0}-${pad(n)}`;
+  const lastM = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const last = `${lastM.getFullYear()}-${pad(lastM.getMonth() + 1)}`;
+  const filesM = {
+    "TLT/tasks/月度演示.md": `# 月度演示
+
+## 一期
+
+- [ ] 本月到期的活 📅 ${pm(5)} [est:: 2] [owner:: [[张三]]]
+- [ ] 上个月就该交、还挂着的活 📅 ${last}-18 [est:: 1] [pri:: 3]
+- [ ] 本月开工但没定截止的活 🛫 ${pm(12)} [est:: 0.5]
+- [x] 本月做完的活 📅 ${pm(2)} [est:: 1.5] [done:: ${pm(18)}]
+- [ ] 下个月才到期的事 📅 ${pm(28)} [est:: 1]
+- [x] 上个月做完的活 [wl:: 10] [done:: ${last}-30]
+`,
+    "TLT/crew/张三.md": `---\ntlt: staff\nrole: 算法工程师\ncapacity: 100\ndays: 5\n---\n`,
+    ["TLT/logs/" + M0 + ".md"]: `# 记录 ${M0}
+
+## ${pm(2)}
+
+- 09:30–11:00 例会的口径核对 [proj:: 月度演示]
+
+## ${pm(18)}
+
+- 10:00 验收会 [proj:: 月度演示]
+`,
+  };
+  const vaultM = {
+    getMarkdownFiles: () => Object.keys(filesM).map((p) => new TFile(p)),
+    cachedRead: async (f) => filesM[f.path] ?? "",
+    getAbstractFileByPath: (p) => (p in filesM ? new TFile(p) : null),
+    process: async (f, fn) => { filesM[f.path] = fn(filesM[f.path]); },
+    create: async (p, c) => { filesM[p] = c; },
+    createFolder: async () => {}, on: () => ({}),
+  };
+  const appM = { vault: vaultM, metadataCache: { getFileCache: () => ({ frontmatter: undefined }) }, workspace: { getLeavesOfType: () => [], getLeaf: () => ({}) } };
+  const storeM = new Store(appM, { tasksFolder: "TLT/tasks", teamFolder: "TLT/crew", feedsFolder: "TLT/feeds", logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", defaultPeriod: "m", mineFeed: "我的动态" });
+  await storeM.load();
+  const hostM = document.createElement("div");
+  renderDaily({ store: storeM, settings: storeM.settings, app: appM, dailyBlocks: new Set(), refreshDailyBlocks() {} },
+    hostM, `date: ${M0.replace("-", "")}`, `70-生活/diary/${M0}-月度复盘.md`);
+  const cssM = fs.readFileSync("styles.css", "utf8");
+  fs.writeFileSync("test/preview-daily-month.html", `<!doctype html><html><head><meta charset="utf-8"><style>
+  html,body{margin:0;height:100%;background:#1A1A1E} body{padding:22px}
+  .note{width:760px;padding:22px 26px;border-radius:10px;background:var(--background-primary,#1E1E24)}
+  .note h1{font-size:15px;color:#DCDDDE;margin:0 0 14px}
+  body.theme-dark{--background-primary:#1E1E24;--text-normal:#DCDDDE}
+  ${cssM}
+</style></head><body class="theme-dark"><div class="note"><h1>${M0} 月度复盘</h1>${hostM.innerHTML}</div></body></html>`);
+  console.log("wrote test/preview-daily-month.html");
+}
+
 
 /* ---- 设置页 ---- */
 for (const theme of ["dark", "light"]) {
