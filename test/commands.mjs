@@ -515,7 +515,7 @@ await t("manifest 描述：够短、且带上主要检索词", async () => {
   const m = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
   const d = m.description || "";
   assert.ok(d.length <= 250, `描述应 ≤250 字符，实际 ${d.length}`);
-  for (const kw of ["task", "tasks", "schedule", "calendar", "milestone", "message", "任务", "日程", "里程碑"]) {
+  for (const kw of ["task", "tasks", "schedule", "calendar", "milestone", "任务", "日程", "里程碑"]) {   // message 已随消息中心移除
     assert.ok(d.toLowerCase().includes(kw.toLowerCase()), `manifest 描述里缺关键词「${kw}」：${d}`);
   }
 });

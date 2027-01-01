@@ -39,6 +39,7 @@ People find this plugin by many names — **tasks, timeline, schedule, task mana
 | ![Milestones](docs/screenshots/03-milestones.png) | **Milestones**: one card per `##` section, expand to tick tasks |
 | ![Quick notes](docs/screenshots/04-notes.png) | **Quick notes**: one line per idea, tag filter and tag library |
 | ![Team](docs/screenshots/05-team.png) | **Team**: profiles plus load (unfinished share ÷ capacity) |
+| ![Goals](docs/screenshots/06-goals.png) | **Goals**: keep 2–3 directions as reminders — a keyword plus one line; nothing is attached to tasks |
 | ![Overview](docs/screenshots/12-panel.png) | **Overview** (Calendar · Month, top-right toggle): project / overdue / due this month / unassigned / unscheduled numbers, completion, urgent / at-capacity / idle — click a number to jump there |
 | ![Settings](docs/screenshots/10-settings-dark.png) | **Settings**: general options on top, then folders / calendar / period / MCP server / maintenance |
 

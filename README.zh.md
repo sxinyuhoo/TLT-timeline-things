@@ -40,6 +40,7 @@
 | ![里程碑视图](docs/screenshots/03-milestones.png) | **里程碑**：项目里每个 `##` 小节一张卡，展开能直接勾任务 |
 | ![随手记](docs/screenshots/04-notes.png) | **随手记**：一行一条，标签筛选与标签库 |
 | ![人员](docs/screenshots/05-team.png) | **人员**：档案 + 饱和度（本期未完成占比 ÷ 产能） |
+| ![目标](docs/screenshots/06-goals.png) | **目标**：立 2–3 个方向当提醒——关键词 + 一行内容，不挂任务、不算进度 |
 | ![概览](docs/screenshots/12-panel.png) | **概览**（日历·月视图，右上切「概览」）：项目 / 逾期 / 本月到期 / 未指派 / 未排期 的数字 + 完成度 + 紧急 / 饱和人员 / 空闲人员，点数字跳到工作台对应位置 |
 | ![日记块](docs/screenshots/13-daily.png) | **日记块 `tlt-daily`**：把当天的任务渲染进日记正文，勾选写回项目文件 |
 | ![设置页·深色](docs/screenshots/10-settings-dark.png) | **设置页**：通用项在最上，目录 / 日历 / 口径 / MCP 服务 / 维护分节，每项都写清默认值与影响 |

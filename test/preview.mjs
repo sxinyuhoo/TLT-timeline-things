@@ -132,6 +132,7 @@ owner: me
 - 14:00–15:30 接口评审 [proj:: 论文示例]
   > CTM 宏观引擎接口过了一遍，还差边界流参数。
 `,
+  "TLT/goals.md": `# 目标\n\n- infra 把地基和平台打牢：数据、工具链先稳下来\n- AI 让算法真能干活：视觉与大模型\n- growth 自我成长：论文、专利、带队\n`,
   "TLT/ideas.md": `# 想法池
 
 - 把常用脚本做成通用回归工具 [type:: 工具] [stage:: 待验证] [star:: 2] [at:: ${D}] [src:: 抽样时]
@@ -173,17 +174,18 @@ await store.load();
 
 const plugin = {
   manifest: { id: "tlt-timeline-things", dir: "tlt-timeline-things", version: "preview" },
+  // 只保留现在的设置项（消息中心那套 feeds/hub 字段已随功能移除）
   settings: {
-    defaultPeriod: "m", tasksFolder: "TLT/tasks", teamFolder: "TLT/crew", feedsFolder: "TLT/feeds",
-    logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", tagsFile: "TLT/tags.md",
-    theme: "auto", hubPublish: "http://127.0.0.1:8787", hubSync: "http://127.0.0.1:8788",
-    autoSyncMin: 15, autoPushMin: 0, mineFeed: "我的动态", feedIds: {}, feedNames: {},
+    root: "TLT", tasksFolder: "TLT/tasks", teamFolder: "TLT/crew",
+    logsFolder: "TLT/logs", ideasFile: "TLT/ideas.md", goalsFile: "TLT/goals.md", tagsFile: "TLT/tags.md",
+    theme: "auto", who: "我", weekStart: 1, defaultPeriod: "m",
+    mcpEnabled: false, mcpPort: 27888, mcpBind: "local", mcpToken: "tlt-demo-token",
   },
-  store, isLight: () => false, toggleTheme: () => {}, activateMessages: async () => {}, refreshAll: () => {},
-  applyTheme: () => {}, publishAll: async () => {}, syncAll: async () => {}, seedDemo: async () => {},
-  pingHub: async () => true,
-  vaultName: () => "测试库", hubState: () => ({ publish: "http://127.0.0.1:8787", sync: "http://127.0.0.1:8788", lastSync: "15:04", lastResult: "新增 2 条", lastError: "" }),
-  setHubState: () => {},
+  store, isLight: () => false, toggleTheme: () => {}, refreshAll: () => {},
+  applyTheme: () => {}, seedDemo: async () => {}, applyNow: async () => {},
+  mcpState: () => ({ running: false, url: "", port: 27888, bind: "local", error: "" }),
+  mcpApply: async () => "", mcpConfigText: () => "",
+  vaultName: () => "测试库",
 };
 const css = fs.readFileSync("styles.css", "utf8");
 
@@ -221,6 +223,25 @@ await shot("month", "dark", "preview-month");
 await shot("ideas", "dark", "preview-ideas");
 await shot("ms", "dark", "preview-ms");
 await shot("month", "light", "preview-month-light");
+await shot("goals", "dark", "preview-goals");
+
+// 月视图 · 概览（月视图右上「日程 / 概览」切到概览的样子）
+{
+  document.body.empty();
+  document.body.className = "theme-dark";
+  const v = mount(WorkbenchView);
+  v.viewDate = D;
+  await v.onOpen();
+  v.viewDate = D; v.tab = "today"; v.calView = "m";
+  v.monthMode = "overview";
+  await v.render();
+  fs.writeFileSync("test/preview-month-overview.html", `<!doctype html><html><head><meta charset="utf-8"><style>
+    html,body{margin:0;height:100%;background:#07070A} body{padding:16px}
+    .frame{width:1248px;height:768px;border-radius:12px;overflow:hidden;border:1px solid #26262E}
+    ${css}
+  </style></head><body class="theme-dark"><div class="frame">${v.containerEl.innerHTML}</div></body></html>`);
+  console.log("wrote test/preview-month-overview.html");
+}
 
 // 强制浅色：body 仍是 theme-dark，但加 tlt-light，验证覆盖优先级
 {

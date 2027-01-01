@@ -465,7 +465,10 @@ await t("设置页：无顶级标题、分节顺序、动作按钮", async () =>
     const prevScope = dv.store.settings.dayTaskScope;      // 用完还回去，别影响别的用例
     const prevRecent = dv.store.settings.recentDays;
     dv.tab = "today"; dv.calView = "d"; dv.viewDate = D;
-    files["TLT/tasks/口径.md"] = `# 口径（测试）\n\n## 一期\n\n- [ ] 今天截止的活 📅 ${D} [created:: ${D}]\n- [ ] 开展中的活 🛫 ${D} 📅 2026-12-31 [created:: ${D}]\n`;
+    // 跨天任务用「今天 +5 天」而不是写死的日期：写死的日期一旦过了那天就变成"逾期"，
+    // 这条用例的"默认只列今天截止的"前提就崩了（2027-01-01 翻年踩过一次）
+    const T5 = (() => { const n = new Date(); n.setDate(n.getDate() + 5); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; })();
+    files["TLT/tasks/口径.md"] = `# 口径（测试）\n\n## 一期\n\n- [ ] 今天截止的活 📅 ${D} [created:: ${D}]\n- [ ] 开展中的活 🛫 ${D} 📅 ${T5} [created:: ${D}]\n`;
     await dv.store.load();
     dv.store.settings.dayTaskScope = "due";
     await dv.render();
